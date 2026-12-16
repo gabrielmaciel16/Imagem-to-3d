@@ -1,0 +1,41 @@
+# Imagem para 3D local
+
+Interface local para o [TripoSR](https://github.com/VAST-AI-Research/TripoSR), o [Stable Fast 3D](https://github.com/Stability-AI/stable-fast-3d), da Stability AI, e o [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2), da Tencent. Gera um GLB com malha e textura UV a partir de uma imagem ou de vistas de um turnaround.
+
+## Iniciar neste computador
+
+Execute `iniciar.ps1` no PowerShell, ou rode:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\iniciar.ps1
+```
+
+A interface abre em `http://127.0.0.1:7861`. Para uma imagem, use **Gerar modelo**. Para um turnaround, você pode enviar as vistas separadas no painel **Turnaround: várias vistas**, ou enviar a folha **Completo** no painel **Turnaround em uma imagem**. No segundo caso, escolha a disposição dos quadros, confira os recortes e identifique frente, costas e lados antes de gerar. O resultado pode ser girado na página e baixado em GLB.
+
+## Instalar em outro computador
+
+1. Instale Python 3.11, PyTorch CUDA e as dependências do TripoSR em um ambiente virtual. Use `torchmcubes.py` como alternativa à extensão C++ no Windows; as versões originais de `trimesh==4.0.5` e NumPy 2 são incompatíveis, então use `trimesh>=5.2.5`.
+2. Nesse mesmo ambiente, execute `python app.py` nesta pasta.
+3. Abra `http://127.0.0.1:7861`.
+
+Os pesos do modelo `stabilityai/TripoSR` já foram baixados neste computador. Os pesos multivista (~5 GB) são baixados na primeira geração e guardados em `models/`. O aplicativo não envia suas imagens para o Tripo Studio. Imagens e modelos gerados ficam em `jobs/`.
+
+O modo de uma imagem oferece **Stable Fast 3D** como alternativa. Instale o Visual Studio 2022 com **Desenvolvimento para Desktop com C++**, abra um Developer PowerShell e execute `powershell -ExecutionPolicy Bypass -File .\instalar-sf3d.ps1`. Depois solicite acesso ao modelo [stabilityai/stable-fast-3d](https://huggingface.co/stabilityai/stable-fast-3d), faça login no Hugging Face e escolha o motor na interface. O SF3D já entrega UV, base color, normal map e parâmetros de roughness/metallic em um GLB; o README do projeto informa aproximadamente 6 GB de VRAM por imagem. O suporte oficial para Windows é experimental. Se o compilador ou o acesso ao checkpoint faltar, o aplicativo informa o requisito e o TripoSR continua disponível.
+
+O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplicativo projeta as cores das vistas sobre uma textura UV dentro do GLB. Frente, costas e os dois lados determinam a forma; topo, baixo e ângulos 3/4 também contribuem para a textura. Fotos de cabeça, braço, perna, torso, mãos e pés ficam salvas como referências, sem alinhamento automático à superfície. O resultado ainda não tem rigging nem materiais PBR gerados por IA. As condições da licença do modelo da Tencent devem ser consultadas para o uso pretendido.
+
+O envio de uma folha única aceita PNG, JPG ou WebP com até 80 MB e 48 megapixels. A imagem original é preservada como `complete-original.*` e uma prévia menor aparece em **Completo**. O programa divide a folha em quadros iguais: três, quatro, cinco, seis, oito ou dez lado a lado; grades 2×2, 3×2, 4×2 ou 5×2; ou quatro empilhados. Confira as prévias e escolha o nome de cada vista; para quadros de largura ou altura diferente, envie as vistas separadamente. Os campos de partes do corpo também podem acompanhar o envio da folha.
+
+Neste computador, o modo multivista foi testado com frente, esquerda e costas do exemplo oficial, inclusive enviadas como uma única folha. O GLB abriu em pé no Blender 5.3 e no visualizador da página. A exportação remove fragmentos isolados muito pequenos da malha; isso não garante que todo resultado seja fechado ou que detalhes finos sejam reconstruídos corretamente.
+
+A texturização foi testada com o exemplo oficial: olhos, cabelo e roupa apareceram coloridos no GLB importado no Blender. A projeção de cor roda na CPU após a geração da forma e não precisa baixar outro modelo de IA. Se essa etapa falhar, a malha sem textura continua disponível e o erro aparece na página. A textura UV padrão tem 2048 × 2048 pixels.
+
+O GLB de download é transformado para ficar em pé. O `mesh.glb` original do TripoSR continua salvo em `jobs/<id>/0/`; a versão para download é `mesh-upright-v2.glb`. A etapa de pós-processamento também corrige faces voltadas para dentro nos resultados produzidos pela alternativa `torchmcubes.py`.
+
+O controle de densidade do modo de uma imagem ajusta a amostragem da superfície, não o conhecimento do modelo. A textura projetada copia cores e detalhes visíveis das imagens; regiões ocultas recebem uma aproximação e podem apresentar emendas. Na seção **Atualizar cor e textura**, você pode enviar vistas novas e refazer a textura sem reconstruir a forma. É possível escolher 1024 ou 2048 pixels, ajustar a aparência metálica e a aspereza do material inteiro e reduzir a iluminação já presente nas fotos. Essa última opção usa uma correção aproximada de luminosidade; pode suavizar gradientes que pertencem à cor original, então compare o resultado. As imagens não enviadas continuam como antes. Uma atualização com erro preserva o último GLB texturizado.
+
+O fluxo de geometria, abertura UV e texturização em separado segue conceitos descritos na [documentação pública de texturização do Meshy](https://docs.meshy.ai/en/webapp/guides/3d-model/ai-texturing) e na [API multivista](https://docs.meshy.ai/en/api/v2/multi-image-to-3d). O Meshy descreve modelos próprios capazes de gerar texturas a partir de imagens ou texto e, opcionalmente, mapas de metal, aspereza e normais. Este aplicativo faz projeção de cor das imagens e usa valores uniformes de metal e aspereza; ele não gera esses mapas nem usa o código privado do Meshy. A qualidade não equivale necessariamente à texturização generativa do Meshy ou do Tripo AI.
+
+Os levantamentos adicionais de Neural4D e Hyper3D estão em [NEURAL4D_HYPER3D_RESEARCH.md](NEURAL4D_HYPER3D_RESEARCH.md). As páginas públicas ajudam a identificar controles úteis, mas não revelam os modelos nem o código do servidor.
+
+A comparação dos projetos abertos TRELLIS.2, Hunyuan3D-2.1, Stable Fast 3D e InstantMesh está em [OPEN_MODELS_RESEARCH.md](OPEN_MODELS_RESEARCH.md). O candidato mais adequado para um futuro backend de imagem única é o Stable Fast 3D, enquanto Hunyuan3D-2mv continua sendo o caminho mais apropriado para o turnaround neste computador.

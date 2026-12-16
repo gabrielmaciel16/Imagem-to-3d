@@ -1,0 +1,487 @@
+"""Local image-to-3D interface backed by the open TripoSR inference script."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+import json
+import base64
+import binascii
+import io
+import mimetypes
+import os
+from PIL import Image
+import subprocess
+import sys
+import threading
+import uuid
+
+
+ROOT = Path(__file__).resolve().parent
+ENGINE = ROOT / "engine" / "run.py"
+JOBS = ROOT / "jobs"
+HTML = (ROOT / "index.html").read_bytes()
+VIEWER = (ROOT / "viewer.js").read_bytes()
+THREE = ROOT / "node_modules" / "three"
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MODEL_VIEWS = ("front", "left", "back", "right")
+EXTRA_VIEWS = ("top", "bottom", "front_left_34", "front_right_34", "back_left_34", "back_right_34")
+DETAIL_VIEWS = ("head", "arm", "leg", "torso", "hands", "feet")
+ALL_VIEWS = MODEL_VIEWS + EXTRA_VIEWS + DETAIL_VIEWS + ("complete",)
+MAX_COMPLETE_BYTES = 80 * 1024 * 1024
+MAX_MULTIVIEW_BYTES = 320 * 1024 * 1024
+MV_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
+MV_RUNNER = ROOT / "multiview_runner.py"
+TEXTURE_RUNNER = ROOT / "texture_runner.py"
+SF3D_ROOT = ROOT / "stable-fast-3d"
+SF3D_RUNNER = ROOT / "sf3d_runner.py"
+SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
+jobs = {}
+lock = threading.Lock()
+gpu_lock = threading.Lock()
+LOW_MEMORY_ENGINES = {"hunyuan21": ROOT / "hunyuan21-lowvram/venv/Scripts/python.exe",
+                      "trellis2": ROOT / "trellis2-lowvram/venv/Scripts/python.exe"}
+
+
+def low_memory_ready(engine):
+    python = LOW_MEMORY_ENGINES[engine]
+    if not python.is_file():
+        return False
+    try:
+        result = subprocess.run([str(python), str(ROOT / "low_vram_runner.py"),
+                                 "--engine", engine, "--check"], cwd=ROOT,
+                                capture_output=True, timeout=90)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def run_low_memory_job(job_id, image_path, engine, texture_size, remove_bg):
+    folder = JOBS / job_id / "0"
+    output = folder / "mesh-lowvram.glb"
+    command = [str(LOW_MEMORY_ENGINES[engine]), str(ROOT / "low_vram_runner.py"),
+               "--engine", engine, "--image", str(image_path), "--output", str(output),
+               "--texture-size", str(texture_size)]
+    if not remove_bg:
+        command.append("--no-remove-bg")
+    try:
+        with lock:
+            jobs[job_id] = {"status": "running", "engine": engine,
+                           "message": "Modo experimental 8 GB: carregando e processando por etapas..."}
+        with gpu_lock:
+            with (folder / "generation.log").open("w", encoding="utf-8") as log:
+                result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        if result.returncode or not output.is_file():
+            tail = (folder / "generation.log").read_text(encoding="utf-8", errors="replace")[-2200:]
+            raise RuntimeError(tail or "Motor terminou sem produzir uma malha")
+        job = {"status": "done", "engine": engine, "textured": engine == "trellis2",
+               "message": "Modelo com materiais PBR pronto" if engine == "trellis2" else "Malha Hunyuan 2.1 pronta (sem textura neural)",
+               "mesh": f"/files/{job_id}/0/mesh-lowvram.glb",
+               "preview": f"/files/{job_id}/0/input.png"}
+        (folder / "lowvram-result.json").write_text(json.dumps(job), encoding="utf-8")
+        with lock:
+            jobs[job_id] = job
+    except Exception as exc:
+        with lock:
+            jobs[job_id] = {"status": "error", "engine": engine, "message": str(exc)}
+
+
+def sf3d_dependencies_ready():
+    site_packages = SF3D_PYTHON.parent.parent / "Lib" / "site-packages"
+    return (site_packages / "texture_baker").is_dir() and (site_packages / "uv_unwrapper").is_dir()
+
+
+def reference_urls(job_id):
+    folder = JOBS / job_id / "0"
+    return {view: f"/files/{job_id}/0/{view}.png" for view in ALL_VIEWS
+            if (folder / f"{view}.png").is_file()}
+
+
+def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0, reduce_lighting=0.0):
+    folder = JOBS / job_id / "0"
+    output = folder / output_name
+    temporary = folder / (output.stem + "-next.glb")
+    temporary.unlink(missing_ok=True)
+    command = [str(MV_PYTHON), str(TEXTURE_RUNNER), "--mesh", str(folder / source_name),
+               "--views-dir", str(folder), "--output", str(temporary), "--size", str(texture_size),
+               "--metallic", str(metallic), "--roughness", str(roughness),
+               "--reduce-lighting", str(reduce_lighting)]
+    try:
+        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        if result.returncode == 0 and temporary.is_file() and temporary.stat().st_size > 0:
+            temporary.replace(output)
+            return True, ""
+        return False, (result.stderr or result.stdout)[-1200:]
+    except Exception as exc:
+        return False, str(exc)
+
+
+def recolor_job(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0, reduce_lighting=0.0):
+    try:
+        with gpu_lock:
+            textured, error = texture_mesh(job_id, source_name, output_name, texture_size, metallic, roughness, reduce_lighting)
+        folder = JOBS / job_id / "0"
+        available = (folder / output_name).is_file()
+        with lock:
+            jobs[job_id] = {
+                "status": "done",
+                "message": "Modelo com textura pronto" if textured else (f"Nova textura falhou; textura anterior preservada: {error}" if available else f"Textura falhou: {error}"),
+                "mesh": f"/files/{job_id}/0/{output_name if available else source_name}",
+                "textured": available,
+                "preview": f"/files/{job_id}/0/input.png" if (folder / "input.png").is_file() else None,
+                "references": reference_urls(job_id),
+            }
+    except Exception as exc:
+        with lock:
+            jobs[job_id] = {"status": "error", "message": str(exc)}
+
+
+def upright_mesh(job_id):
+    """Export a Y-up GLB while leaving the original TripoSR mesh intact."""
+    import numpy as np
+    import trimesh
+
+    folder = JOBS / job_id / "0"
+    original = folder / "mesh.glb"
+    upright = folder / "mesh-upright-v2.glb"
+    if not original.is_file():
+        return None
+    if upright.is_file() and upright.stat().st_mtime_ns >= original.stat().st_mtime_ns:
+        return upright
+    scene = trimesh.load(original, force="scene")
+    for geometry in scene.geometry.values():
+        if geometry.is_watertight and geometry.volume < 0:
+            geometry.invert()
+    rotation_x = trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0])
+    rotation_y = trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0])
+    scene.apply_transform(rotation_y @ rotation_x)
+    temporary = folder / "mesh-upright-v2.tmp"
+    temporary.write_bytes(scene.export(file_type="glb"))
+    temporary.replace(upright)
+    return upright
+
+
+def run_job(job_id, image_path, quality, remove_bg):
+    folder = JOBS / job_id
+    command = [sys.executable, str(ENGINE), str(image_path), "--output-dir", str(folder),
+               "--model-save-format", "glb", "--mc-resolution", str(quality)]
+    if not remove_bg:
+        command.append("--no-remove-bg")
+    try:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        with gpu_lock:
+            result = subprocess.run(command, cwd=ENGINE.parent, text=True, capture_output=True, env=env)
+        mesh = upright_mesh(job_id) if result.returncode == 0 else None
+        if mesh is not None:
+            with lock:
+                jobs[job_id] = {"status": "running", "message": "Aplicando textura e cores..."}
+        textured, texture_error = texture_mesh(job_id, "mesh-upright-v2.glb", "mesh-single-textured.glb") if mesh is not None else (False, "")
+        preview = folder / "0" / "input.png"
+        with lock:
+            jobs[job_id] = {
+                "status": "done" if mesh is not None else "error",
+                "message": ("Modelo com textura pronto" if textured else "Modelo pronto; textura indisponível: " + texture_error) if mesh is not None else (result.stderr or result.stdout)[-1800:],
+                "mesh": f"/files/{job_id}/0/{'mesh-single-textured.glb' if textured else 'mesh-upright-v2.glb'}" if mesh is not None else None,
+                "textured": textured,
+                "preview": f"/files/{job_id}/0/input.png" if preview.is_file() else None,
+            }
+    except Exception as exc:
+        with lock:
+            jobs[job_id] = {"status": "error", "message": str(exc)}
+
+
+def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
+    folder = JOBS / job_id
+    output = folder / "0" / "mesh-sf3d.glb"
+    command = [str(SF3D_PYTHON), str(SF3D_RUNNER), "--input", str(image_path),
+               "--output", str(output), "--texture-resolution", str(texture_size),
+               "--remesh", remesh]
+    if remove_bg:
+        command.append("--remove-background")
+    try:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(SF3D_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        with gpu_lock:
+            result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, env=env)
+        success = result.returncode == 0 and output.is_file() and output.stat().st_size > 0
+        with lock:
+            jobs[job_id] = {
+                "status": "done" if success else "error",
+                "message": "Stable Fast 3D: modelo com UV, textura e materiais pronto" if success else (result.stderr or result.stdout)[-2200:],
+                "mesh": f"/files/{job_id}/0/mesh-sf3d.glb" if success else None,
+                "textured": success,
+                "engine": "sf3d",
+                "preview": f"/files/{job_id}/0/input.png",
+            }
+    except Exception as exc:
+        with lock:
+            jobs[job_id] = {"status": "error", "message": str(exc), "engine": "sf3d"}
+
+
+def run_multiview_job(job_id, views):
+    folder = JOBS / job_id / "0"
+    command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb")]
+    for view in MODEL_VIEWS:
+        if view in views:
+            command += [f"--{view}", str(views[view])]
+    try:
+        with gpu_lock:
+            result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        mesh = folder / "mesh-mv.glb"
+        success = result.returncode == 0 and mesh.is_file() and mesh.stat().st_size > 0
+        if success:
+            with lock:
+                jobs[job_id] = {"status": "running", "message": "Aplicando textura e cores..."}
+        textured, texture_error = texture_mesh(job_id, "mesh-mv.glb", "mesh-mv-textured.glb") if success else (False, "")
+        with lock:
+            jobs[job_id] = {
+                "status": "done" if success else "error",
+                "message": ("Modelo com textura pronto" if textured else "Malha pronta; textura indisponível: " + texture_error) if success else (result.stderr or result.stdout)[-1800:],
+                "mesh": f"/files/{job_id}/0/{'mesh-mv-textured.glb' if textured else 'mesh-mv.glb'}" if success else None,
+                "textured": textured,
+                "preview": f"/files/{job_id}/0/input.png",
+                "references": reference_urls(job_id),
+            }
+    except Exception as exc:
+        with lock:
+            jobs[job_id] = {"status": "error", "message": str(exc)}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def respond(self, status, body, content_type="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/":
+            return self.respond(200, HTML, "text/html; charset=utf-8")
+        if path == "/viewer.js":
+            return self.respond(200, VIEWER, "text/javascript")
+        if path.startswith("/vendor/"):
+            relative = path.removeprefix("/vendor/")
+            candidate = (THREE / relative).resolve()
+            if candidate.is_relative_to(THREE.resolve()) and candidate.is_file() and candidate.suffix == ".js":
+                return self.respond(200, candidate.read_bytes(), "text/javascript")
+            return self.respond(404, b"Modulo nao encontrado", "text/plain")
+        if path.startswith("/api/jobs/"):
+            job_id = path.split("/")[-1]
+            with lock:
+                job = jobs.get(job_id)
+            if job is None and len(job_id) == 32 and all(c in "0123456789abcdef" for c in job_id):
+                folder = JOBS / job_id / "0"
+                if (folder / "lowvram-result.json").is_file() and (folder / "mesh-lowvram.glb").is_file():
+                    job = json.loads((folder / "lowvram-result.json").read_text(encoding="utf-8"))
+                    with lock:
+                        jobs[job_id] = job
+                elif (folder / "mesh-sf3d.glb").is_file():
+                    job = {"status": "done", "message": "Stable Fast 3D: modelo com UV, textura e materiais pronto",
+                           "mesh": f"/files/{job_id}/0/mesh-sf3d.glb", "textured": True,
+                           "engine": "sf3d", "preview": f"/files/{job_id}/0/input.png"}
+                    with lock:
+                        jobs[job_id] = job
+                elif (folder / "mesh-mv.glb").is_file():
+                    textured = (folder / "mesh-mv-textured.glb").is_file()
+                    job = {"status": "done", "message": "Modelo com textura pronto" if textured else "Modelo multivista pronto",
+                           "mesh": f"/files/{job_id}/0/{'mesh-mv-textured.glb' if textured else 'mesh-mv.glb'}",
+                           "textured": textured,
+                           "preview": f"/files/{job_id}/0/input.png",
+                           "references": reference_urls(job_id)}
+                    with lock:
+                        jobs[job_id] = job
+                elif (folder / "mesh.glb").is_file():
+                    upright_mesh(job_id)
+                    textured = (folder / "mesh-single-textured.glb").is_file()
+                    job = {"status": "done", "message": "Modelo com textura pronto" if textured else "Modelo pronto", "mesh": f"/files/{job_id}/0/{'mesh-single-textured.glb' if textured else 'mesh-upright-v2.glb'}", "textured": textured,
+                           "preview": f"/files/{job_id}/0/input.png" if (folder / "input.png").is_file() else None}
+                    with lock:
+                        jobs[job_id] = job
+            return self.respond(200 if job else 404, json.dumps(job or {"error": "Tarefa desconhecida"}).encode())
+        if path.startswith("/files/"):
+            parts = path.split("/")
+            allowed = {"mesh.glb", "mesh-upright.glb", "mesh-upright-v2.glb", "mesh-mv.glb", "mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb", "mesh-lowvram.glb", "input.png"} | {f"{view}.png" for view in ALL_VIEWS}
+            if len(parts) != 5 or parts[2] not in jobs or parts[3] != "0" or parts[4] not in allowed:
+                return self.respond(404, b"Arquivo nao encontrado", "text/plain")
+            file_path = JOBS / parts[2] / "0" / parts[4]
+            if not file_path.is_file():
+                return self.respond(404, b"Arquivo nao encontrado", "text/plain")
+            return self.respond(200, file_path.read_bytes(), mimetypes.guess_type(file_path.name)[0] or "application/octet-stream")
+        return self.respond(404, b"Nao encontrado", "text/plain")
+
+    def do_POST(self):
+        if self.path.startswith("/api/texture/"):
+            job_id = self.path.rsplit("/", 1)[-1]
+            if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+                return self.respond(400, b'{"error":"Tarefa invalida"}')
+            folder = JOBS / job_id / "0"
+            source = "mesh-mv.glb" if (folder / "mesh-mv.glb").is_file() else "mesh-upright-v2.glb"
+            if not (folder / source).is_file():
+                return self.respond(404, b'{"error":"Malha nao encontrada"}')
+            if not TEXTURE_RUNNER.is_file() or not MV_PYTHON.is_file():
+                return self.respond(503, b'{"error":"Texturizador nao instalado"}')
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 0 or size > MAX_MULTIVIEW_BYTES:
+                    raise ValueError("Envio grande demais")
+                data = json.loads(self.rfile.read(size)) if size else {}
+                if not isinstance(data, dict) or set(data) - {"resolution", "references", "metallic", "roughness", "reduce_lighting"}:
+                    raise ValueError("Opções de textura inválidas")
+                texture_size = data.get("resolution", 2048)
+                if texture_size not in (1024, 2048):
+                    raise ValueError("Resolução deve ser 1024 ou 2048")
+                metallic = float(data.get("metallic", 0.0))
+                roughness = float(data.get("roughness", 1.0))
+                reduce_lighting = float(data.get("reduce_lighting", 0.0))
+                if not all(0 <= value <= 1 for value in (metallic, roughness, reduce_lighting)):
+                    raise ValueError("Metal, aspereza e redução de luz devem estar entre 0 e 1")
+                references = data.get("references", {})
+                if not isinstance(references, dict) or set(references) - set(MODEL_VIEWS + EXTRA_VIEWS):
+                    raise ValueError("Vista de cor inválida")
+                images = {}
+                for view, encoded in references.items():
+                    if not isinstance(encoded, str) or not encoded.startswith("data:image/") or "," not in encoded:
+                        raise ValueError(f"Imagem inválida: {view}")
+                    raw = base64.b64decode(encoded.split(",", 1)[1], validate=True)
+                    if len(raw) > MAX_IMAGE_BYTES:
+                        raise ValueError(f"{view}: imagem grande demais")
+                    with Image.open(io.BytesIO(raw)) as uploaded_image:
+                        if uploaded_image.format not in {"PNG", "JPEG", "WEBP"} or uploaded_image.width * uploaded_image.height > 16_000_000:
+                            raise ValueError(f"Formato ou tamanho inválido: {view}")
+                        images[view] = uploaded_image.convert("RGBA")
+            except (ValueError, TypeError, binascii.Error, json.JSONDecodeError, OSError) as exc:
+                return self.respond(400, json.dumps({"error": str(exc)}).encode())
+            with lock:
+                if jobs.get(job_id, {}).get("status") == "running":
+                    return self.respond(409, b'{"error":"Tarefa em andamento"}')
+                jobs[job_id] = {"status": "running", "message": "Aplicando cores das imagens..."}
+            for view, picture in images.items():
+                picture.save(folder / f"{view}.png")
+                if view == "front":
+                    picture.save(folder / "input.png")
+            output = "mesh-mv-textured.glb" if source == "mesh-mv.glb" else "mesh-single-textured.glb"
+            threading.Thread(target=recolor_job, args=(job_id, source, output, texture_size, metallic, roughness, reduce_lighting), daemon=True).start()
+            return self.respond(202, json.dumps({"id": job_id}).encode())
+        if self.path == "/api/generate-mv":
+            return self.generate_multiview()
+        if self.path != "/api/generate":
+            return self.respond(404, b"{}")
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size < 1 or size > MAX_IMAGE_BYTES:
+            return self.respond(413, b'{"error":"Imagem vazia ou maior que 20 MB"}')
+        mime = self.headers.get("Content-Type", "").split(";")[0]
+        extensions = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+        if mime not in extensions:
+            return self.respond(415, b'{"error":"Use PNG, JPG ou WebP"}')
+        quality = self.headers.get("X-Quality", "256")
+        if quality not in {"128", "192", "256"}:
+            return self.respond(400, b'{"error":"Qualidade invalida"}')
+        engine = self.headers.get("X-Engine", "triposr").lower()
+        if engine not in {"triposr", "sf3d", "hunyuan21", "trellis2"}:
+            return self.respond(400, b'{"error":"Motor invalido"}')
+        try:
+            texture_size = int(self.headers.get("X-Texture-Resolution", "1024"))
+            if texture_size not in {512, 1024, 2048}:
+                raise ValueError()
+        except ValueError:
+            return self.respond(400, b'{"error":"Resolucao de textura invalida"}')
+        remesh = self.headers.get("X-Remesh", "none")
+        if remesh not in {"none", "triangle", "quad"}:
+            return self.respond(400, b'{"error":"Remesh invalido"}')
+        if engine in LOW_MEMORY_ENGINES:
+            if not low_memory_ready(engine):
+                return self.respond(503, json.dumps({"error": "Motor experimental ainda nao instalado e verificado. Consulte LOW_VRAM.md."}).encode())
+        elif engine == "sf3d":
+            if not SF3D_ROOT.is_dir() or not SF3D_RUNNER.is_file() or not SF3D_PYTHON.is_file() or not sf3d_dependencies_ready():
+                return self.respond(503, b'{"error":"Stable Fast 3D ainda precisa das dependencias compiladas. Consulte instalar-sf3d.ps1."}')
+        elif not ENGINE.is_file():
+            return self.respond(503, b'{"error":"Motor TripoSR nao encontrado"}')
+        job_id = uuid.uuid4().hex
+        folder = JOBS / job_id
+        folder.mkdir(parents=True, exist_ok=False)
+        (folder / "0").mkdir()
+        image_path = folder / ("source" + extensions[mime])
+        image_path.write_bytes(self.rfile.read(size))
+        try:
+            with Image.open(image_path) as picture:
+                picture.save(folder / "0" / "input.png")
+        except Exception:
+            return self.respond(400, b'{"error":"Imagem invalida"}')
+        with lock:
+            jobs[job_id] = {"status": "running", "message": "Gerando malha 3D..."}
+        remove_bg = self.headers.get("X-Remove-Background", "true") == "true"
+        if engine in LOW_MEMORY_ENGINES:
+            threading.Thread(target=run_low_memory_job, args=(job_id, image_path, engine, texture_size, remove_bg), daemon=True).start()
+        elif engine == "sf3d":
+            with lock:
+                jobs[job_id] = {"status": "running", "message": "Stable Fast 3D gerando forma, UV e materiais...", "engine": "sf3d"}
+            threading.Thread(target=run_sf3d_job, args=(job_id, image_path, texture_size, remove_bg, remesh), daemon=True).start()
+        else:
+            threading.Thread(target=run_job, args=(job_id, image_path, quality, remove_bg), daemon=True).start()
+        return self.respond(202, json.dumps({"id": job_id}).encode())
+
+    def generate_multiview(self):
+        if not MV_PYTHON.is_file() or not MV_RUNNER.is_file():
+            return self.respond(503, json.dumps({"error": "Motor multivista não instalado"}).encode())
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size < 1 or size > MAX_MULTIVIEW_BYTES:
+            return self.respond(413, json.dumps({"error": "O envio ultrapassa o limite total de 320 MB"}).encode())
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.respond(415, json.dumps({"error": "Envie JSON"}).encode())
+        try:
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or set(data) - set(ALL_VIEWS) or not data.get("front"):
+                raise ValueError("A vista frontal é obrigatória")
+            images = {}
+            complete_original = None
+            for view, encoded in data.items():
+                if not isinstance(encoded, str) or not encoded.startswith("data:image/") or "," not in encoded:
+                    raise ValueError(f"Imagem inválida: {view}")
+                raw = base64.b64decode(encoded.split(",", 1)[1], validate=True)
+                if len(raw) > (MAX_COMPLETE_BYTES if view == "complete" else MAX_IMAGE_BYTES):
+                    raise ValueError(f"{view}: imagem grande demais")
+                with Image.open(io.BytesIO(raw)) as source:
+                    limit = 48_000_000 if view == "complete" else 16_000_000
+                    if source.format not in {"PNG", "JPEG", "WEBP"} or source.width * source.height > limit:
+                        raise ValueError(f"Formato ou tamanho inválido: {view}")
+                    if view == "complete":
+                        complete_original = (raw, {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[source.format])
+                        picture = source.convert("RGBA")
+                        picture.thumbnail((2048, 2048))
+                        images[view] = picture
+                    else:
+                        images[view] = source.convert("RGBA")
+        except (ValueError, TypeError, binascii.Error, json.JSONDecodeError, OSError) as exc:
+            return self.respond(400, json.dumps({"error": str(exc)}).encode())
+        job_id = uuid.uuid4().hex
+        folder = JOBS / job_id / "0"
+        folder.mkdir(parents=True, exist_ok=False)
+        if complete_original:
+            raw, extension = complete_original
+            (folder / f"complete-original{extension}").write_bytes(raw)
+        paths = {}
+        for view, picture in images.items():
+            path = folder / f"{view}.png"
+            picture.save(path)
+            paths[view] = path
+        images["front"].save(folder / "input.png")
+        with lock:
+            jobs[job_id] = {"status": "running", "message": "Gerando forma com frente, costas e lados enviados..."}
+        threading.Thread(target=run_multiview_job, args=(job_id, paths), daemon=True).start()
+        return self.respond(202, json.dumps({"id": job_id}).encode())
+
+
+if __name__ == "__main__":
+    JOBS.mkdir(exist_ok=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 7861), Handler)
+    print("Abra http://127.0.0.1:7861 no navegador")
+    server.serve_forever()
