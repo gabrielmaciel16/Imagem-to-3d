@@ -72,13 +72,13 @@ function cropEditor(part){
     function move(e){const p=point(e),dx=p.x-start.point.x,dy=p.y-start.point.y;if(moving){rect.x=Math.max(0,Math.min(1-start.rect.w,start.rect.x+dx));rect.y=Math.max(0,Math.min(1-start.rect.h,start.rect.y+dy))}else if(resizing){const d=resizing;let left=start.rect.x,top=start.rect.y,right=left+start.rect.w,bottom=top+start.rect.h;if(d.includes('w'))left=Math.max(0,Math.min(right-.03,p.x));if(d.includes('e'))right=Math.min(1,Math.max(left+.03,p.x));if(d.includes('n'))top=Math.max(0,Math.min(bottom-.03,p.y));if(d.includes('s'))bottom=Math.min(1,Math.max(top+.03,p.y));rect={x:left,y:top,w:right-left,h:bottom-top}}draw()}
     function up(){moving=false;resizing='';window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)}
     box.addEventListener('pointerdown',e=>down(e));for(const [direction,handle] of Object.entries(handles))handle.addEventListener('pointerdown',e=>down(e,direction));cancel.onclick=()=>{modal.remove();resolve(null)};
-    save.onclick=async()=>{const canvas=document.createElement('canvas'),w=Math.round(sheetBitmap.width*rect.w),h=Math.round(sheetBitmap.height*rect.h);if(w*h>16_000_000){hint.textContent='A seleção é grande demais; reduza a área.';return}canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(sheetBitmap,sheetBitmap.width*rect.x,sheetBitmap.height*rect.y,w,h,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,'image/webp',.95));part.bounds=[rect.x,rect.y,rect.x+rect.w,rect.y+rect.h];part.data=await fileData(blob);modal.remove();resolve(part.data)};
+    save.onclick=async()=>{save.disabled=true;try{if(!sheetBitmap)throw Error('Selecione a folha novamente.');const canvas=document.createElement('canvas'),w=Math.round(sheetBitmap.width*rect.w),h=Math.round(sheetBitmap.height*rect.h);if(w<1||h<1||w*h>16_000_000)throw Error('A seleção é grande demais ou está vazia; ajuste a moldura.');canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(sheetBitmap,sheetBitmap.width*rect.x,sheetBitmap.height*rect.y,w,h,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,'image/webp',.95));if(!blob||blob.size>20*1024*1024)throw Error('O recorte ultrapassou 20 MB. Reduza a área.');const data=await fileData(blob);part.bounds=[rect.x,rect.y,rect.x+rect.w,rect.y+rect.h];part.data=data;part.picture.src=data;sheetStatus.textContent='Recorte atualizado. Confira a prévia e escolha a pose antes de gerar.';modal.remove();resolve(data)}catch(error){hint.textContent=error.message;save.disabled=false}};
     picture.onload=draw;
   })
 }
 async function previewSheet(){
   const version=++sheetVersion,file=sheetInput.files[0];
-  sheetParts=[];sheetButton.disabled=true;sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent='';
+  if(sheetBitmap){sheetBitmap.close();sheetBitmap=null}sheetParts=[];sheetButton.disabled=true;sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent='';
   if(!file)return;
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>80*1024*1024){sheetStatus.textContent='Use PNG, JPG ou WebP de até 80 MB.';return}
   try{
@@ -99,11 +99,11 @@ async function previewSheet(){
         const card=document.createElement('div'),picture=document.createElement('img'),label=document.createElement('label'),select=document.createElement('select');
         card.className='sheet-card';picture.src=data;picture.alt='Prévia do recorte '+(i+1);picture.title='Clique para selecionar manualmente na folha inteira';picture.style.cursor='crosshair';label.textContent='Recorte '+(i+1);
         for(const [value,title] of [...Object.entries(viewLabels).filter(([view])=>view!=='complete'),['skip','Ignorar']]){const option=document.createElement('option');option.value=value;option.textContent=title;select.appendChild(option)}
-        select.value=defaults[i];label.appendChild(select);card.append(picture,label);sheetPreview.appendChild(card);const part={data,sourceData:await fileData(file),bounds:[x0,y0,x1,y1],select};picture.onclick=()=>cropEditor(part);sheetParts.push(part);
+        select.value=defaults[i];label.appendChild(select);card.append(picture,label);sheetPreview.appendChild(card);const part={data,sourceData:await fileData(file),bounds:[x0,y0,x1,y1],select,picture};picture.onclick=()=>cropEditor(part);sheetParts.push(part);
       }
       if(version!==sheetVersion)return;
       sheetPreview.classList.remove('hidden');sheetButton.disabled=false;sheetStatus.textContent='Clique em qualquer recorte para ajustar manualmente a área que representa a pose.';
-    }finally{bitmap.close()}
+    }finally{if(version!==sheetVersion){bitmap.close()}else{sheetBitmap=bitmap}}
   }catch(e){if(version===sheetVersion){sheetParts=[];sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent=e.message}}
 }
 sheetInput.addEventListener('change',previewSheet);sheetLayout.addEventListener('change',previewSheet);
