@@ -1,0 +1,12 @@
+[submodule "engine"]
+	path = engine
+	url = https://github.com/VAST-AI-Research/TripoSR.git
+[submodule "multiview-engine"]
+	path = multiview-engine
+	url = https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git
+[submodule "hunyuan21-lowvram"]
+	path = hunyuan21-lowvram
+	url = https://github.com/Alefk1708/modly-hunyuan3d-21-lowvram.git
+[submodule "trellis2-lowvram"]
+	path = trellis2-lowvram
+	url = https://github.com/IgorAherne/TRELLIS.2-stableprojectorz.git
