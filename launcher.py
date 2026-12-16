@@ -7,7 +7,10 @@ import webbrowser
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    # A one-file PyInstaller executable extracts itself to a temporary folder.
+    # The application files live beside the executable, so use that directory
+    # when frozen and the script directory during development.
+    root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     python = root / ".venv" / "Scripts" / "python.exe"
     if not python.is_file():
         print("Python nao encontrado. Instale as dependencias descritas em README.md.")
