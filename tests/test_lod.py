@@ -14,6 +14,14 @@ import mesh_lod
 import texture_runner as tr
 
 
+def cut_out(color, size=128):
+    """An already cut-out picture: a colored square with a see-through border."""
+    picture = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    border = max(1, size // 32)
+    picture.paste((*color, 255), (border, border, size - border, size - border))
+    return picture
+
+
 def test_decimation_reaches_the_target_and_stays_closed():
     mesh = trimesh.creation.icosphere(subdivisions=5)          # 20480 faces
     light = mesh_lod.decimate(mesh, 2000)
@@ -56,7 +64,7 @@ def test_normal_map_carries_the_tilt_of_the_detailed_surface():
     tilted.apply_transform(trimesh.transformations.rotation_matrix(angle, (0, 1, 0)))
     tilted = tilted.subdivide().subdivide()
     with tempfile.TemporaryDirectory() as temp:
-        Image.new("RGBA", (64, 64), (90, 90, 90, 254)).save(Path(temp) / "front.png")
+        cut_out((90, 90, 90), 64).save(Path(temp) / "front.png")
         views = tr.prepare_views(Path(temp), tilted)
     textured, _ = tr.bake(flat, views, 256, source=tilted)
     normal_texture = np.asarray(textured.visual.material.normalTexture, dtype=np.float32) / 127.5 - 1

@@ -21,6 +21,29 @@ def picture(size, box, color):
     return rgba
 
 
+def test_a_few_see_through_pixels_do_not_count_as_a_removed_background():
+    """A crop with one faint edge column still has its white sheet behind it."""
+    calls = []
+
+    def remover(image):
+        calls.append(image.size)
+        return Image.fromarray(picture(100, (30, 10, 70, 90), (60, 60, 60)))
+
+    with tempfile.TemporaryDirectory() as temp:
+        crop = np.full((100, 100, 4), 255, dtype=np.uint8)
+        crop[10:90, 30:70, :3] = 60
+        crop[:, -1, 3] = 213
+        crop[0, 0, 3] = 0
+        Image.fromarray(crop).save(Path(temp) / "crop.png")
+        rgba, _ = tr.load_view(Path(temp) / "crop.png", [remover])
+        assert calls, "background must be removed"
+        assert rgba[5, 5, 3] == 0
+        calls.clear()
+        Image.fromarray(picture(100, (30, 10, 70, 90), (60, 60, 60))).save(Path(temp) / "cut.png")
+        tr.load_view(Path(temp) / "cut.png", [remover])
+        assert not calls, "a real cut-out is used as it is"
+
+
 def test_gutter_takes_color_of_nearest_island():
     image = np.zeros((32, 32, 3), dtype=np.uint8)
     covered = np.zeros((32, 32), dtype=bool)

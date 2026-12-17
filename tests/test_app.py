@@ -23,6 +23,14 @@ import texture_runner
 from tests.test_retexture import request
 
 
+def cut_out(color, size=128):
+    """An already cut-out picture: a colored square with a see-through border."""
+    picture = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    border = max(1, size // 32)
+    picture.paste((*color, 255), (border, border, size - border, size - border))
+    return picture
+
+
 def wait(base, job_id):
     for _ in range(180):
         _, status = request(f"{base}/api/jobs/{job_id}")
@@ -50,7 +58,7 @@ def test_materials_and_rig_over_http():
         folder = app.JOBS / job_id / "0"
         folder.mkdir(parents=True)
         trimesh.creation.capsule(height=2, radius=0.3).export(folder / "mesh-mv.glb")
-        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "front.png")
+        cut_out((220, 20, 20), 128).save(folder / "front.png")
         server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
@@ -89,7 +97,7 @@ def test_light_version_over_http_keeps_the_original_mesh():
         folder.mkdir(parents=True)
         trimesh.creation.icosphere(subdivisions=6).export(folder / "mesh-mv.glb")  # 81920 faces
         original = (folder / "mesh-mv.glb").read_bytes()
-        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "front.png")
+        cut_out((220, 20, 20), 128).save(folder / "front.png")
         server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
@@ -120,7 +128,7 @@ def test_typed_part_names_are_saved_as_references():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
         buffer = io.BytesIO()
-        Image.new("RGBA", (16, 16), (9, 9, 9, 254)).save(buffer, "PNG")
+        cut_out((9, 9, 9), 16).save(buffer, "PNG")
         picture = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
         try:
             for bad in ("Ombreira", [{"name": "  ", "image": picture}], [{"name": "x" * 41, "image": picture}],

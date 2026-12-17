@@ -58,6 +58,7 @@ def main():
     import trimesh
     from PIL import Image
     from hy3dgen.rembg import BackgroundRemover
+    from cutout import has_cutout
     from hy3dgen.texgen import pipelines
 
     started = time.time()
@@ -89,7 +90,7 @@ def main():
     images = []
     for path in args.images:
         picture = Image.open(path).convert("RGBA")
-        if picture.getchannel("A").getextrema() == (255, 255):
+        if not has_cutout(picture):
             remover = remover or BackgroundRemover()
             picture = remover(picture.convert("RGB"))
         images.append(picture)

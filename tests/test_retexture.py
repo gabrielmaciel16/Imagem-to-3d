@@ -18,6 +18,14 @@ import app
 from texture_runner import reduce_baked_lighting
 
 
+def cut_out(color, size=128):
+    """An already cut-out picture: a colored square with a see-through border."""
+    picture = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    border = max(1, size // 32)
+    picture.paste((*color, 255), (border, border, size - border, size - border))
+    return picture
+
+
 def request(url, payload=None):
     body = json.dumps(payload).encode() if payload is not None else None
     req = Request(url, body, {"Content-Type": "application/json"} if body else {})
@@ -42,9 +50,9 @@ def main():
         folder = app.JOBS / job_id / "0"
         folder.mkdir(parents=True)
         trimesh.creation.box().export(folder / "mesh-mv.glb")
-        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "front.png")
-        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "input.png")
-        picture = Image.new("RGBA", (128, 128), (20, 20, 220, 254))
+        cut_out((220, 20, 20), 128).save(folder / "front.png")
+        cut_out((220, 20, 20), 128).save(folder / "input.png")
+        picture = cut_out((20, 20, 220), 128)
         buffer = io.BytesIO()
         picture.save(buffer, format="PNG")
         encoded = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()

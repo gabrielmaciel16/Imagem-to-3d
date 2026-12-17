@@ -40,6 +40,7 @@ def main():
     import torch
     from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
     from hy3dgen.rembg import BackgroundRemover
+    from cutout import has_cutout
 
     model_root = ROOT / "models"
     model_folder = model_root / "tencent" / "Hunyuan3D-2mv"
@@ -61,7 +62,7 @@ def main():
             continue
         with Image.open(path) as source:
             picture = source.convert("RGBA")
-        if picture.getchannel("A").getextrema() == (255, 255):
+        if not has_cutout(picture):
             if background_remover is None:
                 background_remover = BackgroundRemover()
             picture = background_remover(picture.convert("RGB"))

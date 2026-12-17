@@ -18,6 +18,7 @@ import trimesh
 import xatlas
 
 import mesh_lod
+from cutout import has_cutout
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "multiview-engine"))
@@ -79,7 +80,7 @@ def reduce_baked_lighting(rgba, strength):
 def load_view(path, background_remover, delight_strength=0.0):
     with Image.open(path) as source:
         picture = source.convert("RGBA")
-    if picture.getchannel("A").getextrema() == (255, 255):
+    if not has_cutout(picture):
         if background_remover[0] is None:
             from hy3dgen.rembg import BackgroundRemover
             background_remover[0] = BackgroundRemover()
