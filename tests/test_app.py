@@ -235,6 +235,33 @@ def test_turnaround_shape_engine_can_be_chosen():
             server.shutdown()
 
 
+def test_extra_turnaround_sheets_are_kept():
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp) / "jobs"
+        fake = Path(temp) / "fake_mv.py"
+        fake.write_text("import sys; sys.exit('fim')\n", encoding="utf-8")
+        real_runner, app.MV_RUNNER = app.MV_RUNNER, fake
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        buffer = io.BytesIO()
+        cut_out((9, 9, 9), 16).save(buffer, "PNG")
+        picture = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        try:
+            for bad in ("x", ["nada"], [picture] * 6):
+                code, _ = request(f"{base}/api/generate-mv", {"front": picture, "sheets": bad})
+                assert code == 400, str(bad)[:40]
+            code, answer = request(f"{base}/api/generate-mv",
+                                   {"front": picture, "complete": picture, "sheets": [picture, picture]})
+            assert code == 202, answer
+            wait(base, answer["id"])
+            saved = sorted(p.name for p in (app.JOBS / answer["id"] / "0").glob("complete-original*"))
+            assert saved == ["complete-original-2.png", "complete-original-3.png", "complete-original.png"], saved
+        finally:
+            app.MV_RUNNER = real_runner
+            server.shutdown()
+
+
 def test_ai_texture_is_an_extra_that_keeps_the_default_mesh():
     """The GPU model is replaced by a script that writes the output, or fails on request."""
     with tempfile.TemporaryDirectory() as temp:

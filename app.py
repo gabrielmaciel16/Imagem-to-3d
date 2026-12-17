@@ -48,6 +48,7 @@ RIG_RUNNER = ROOT / "rig_blender.py"
 PAINT_RUNNER = ROOT / "paint_runner.py"
 FACE_BUDGETS = (0, 10_000, 30_000)  # 0 keeps the generated mesh
 QUAD_BUDGET = 10_000  # quads asked of Instant Meshes
+MAX_SHEETS = 6  # turnaround sheets in one upload
 MAX_CUSTOM_PARTS = 20  # reference pictures with a typed body part name
 MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
 # (octree resolution, diffusion steps) of the multiview shape model
@@ -716,6 +717,9 @@ class Handler(BaseHTTPRequestHandler):
             if symmetry not in ("off", "left", "right"):
                 raise ValueError("Opção de simetria inválida")
             custom = data.pop("custom", []) if isinstance(data, dict) else []
+            sheets = data.pop("sheets", []) if isinstance(data, dict) else []
+            if not isinstance(sheets, list) or len(sheets) > MAX_SHEETS - 1:
+                raise ValueError(f"Envie no máximo {MAX_SHEETS} folhas")
             if not isinstance(custom, list) or len(custom) > MAX_CUSTOM_PARTS:
                 raise ValueError(f"Use no máximo {MAX_CUSTOM_PARTS} partes com nome próprio")
             if not isinstance(data, dict) or set(data) - set(ALL_VIEWS) or not data.get("front"):
@@ -739,6 +743,17 @@ class Handler(BaseHTTPRequestHandler):
                         images[view] = picture
                     else:
                         images[view] = source.convert("RGBA")
+            extra_sheets = []
+            for encoded in sheets:
+                if not isinstance(encoded, str) or not encoded.startswith("data:image/") or "," not in encoded:
+                    raise ValueError("Folha inválida")
+                raw = base64.b64decode(encoded.split(",", 1)[1], validate=True)
+                if len(raw) > MAX_COMPLETE_BYTES:
+                    raise ValueError("Folha grande demais")
+                with Image.open(io.BytesIO(raw)) as source:
+                    if source.format not in {"PNG", "JPEG", "WEBP"} or source.width * source.height > 48_000_000:
+                        raise ValueError("Formato ou tamanho de folha inválido")
+                    extra_sheets.append((raw, {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[source.format]))
             parts = []
             for item in custom:
                 name = item.get("name") if isinstance(item, dict) else None
@@ -761,6 +776,8 @@ class Handler(BaseHTTPRequestHandler):
         job_id = uuid.uuid4().hex
         folder = JOBS / job_id / "0"
         folder.mkdir(parents=True, exist_ok=False)
+        for number, (raw, extension) in enumerate(extra_sheets, 2):
+            (folder / f"complete-original-{number}{extension}").write_bytes(raw)
         if complete_original:
             raw, extension = complete_original
             (folder / f"complete-original{extension}").write_bytes(raw)

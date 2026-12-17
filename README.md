@@ -38,7 +38,7 @@ Medido numa RTX 3060 Ti de 8 GB: a forma pelo Hunyuan 2.1 usa cerca de 1,5 GB de
 
 Na página, "Simetria" copia o lado esquerdo ou direito do personagem para o outro depois de gerar a forma, num plano procurado pela própria malha. O que existir só no lado descartado some.
 
-Na folha com várias vistas, a distribuição "Automática" encontra cada pose sozinha, ignora títulos, linhas de referência, silhuetas de escala e painéis de detalhe, e dá nome a cada pose pelo rótulo escrito ao lado (lido com o OCR do próprio Windows, `ocr_windows.ps1`). Sem rótulo, o nome vem da forma: contorno simétrico é frente ou costas, assimétrico é lado; a primeira pose simétrica é tratada como frente. Lados e vistas 3/4 trocados são corrigidos na textura pelo encaixe da silhueta. As outras distribuições fixas continuam disponíveis.
+É possível escolher até 6 folhas de uma vez; se a mesma vista aparecer em mais de uma, fica a nomeada pelo rótulo ou a maior, e as outras entram como "Ignorar". Na folha com várias vistas, a distribuição "Automática" encontra cada pose sozinha, ignora títulos, linhas de referência, silhuetas de escala e painéis de detalhe, e dá nome a cada pose pelo rótulo escrito ao lado (lido com o OCR do próprio Windows, `ocr_windows.ps1`). Sem rótulo, o nome vem da forma: contorno simétrico é frente ou costas, assimétrico é lado; a primeira pose simétrica é tratada como frente. Lados e vistas 3/4 trocados são corrigidos na textura pelo encaixe da silhueta. As outras distribuições fixas continuam disponíveis.
 
 ### Textura, materiais e esqueleto
 

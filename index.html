@@ -4,7 +4,7 @@
 <style>
 body{font:16px system-ui;background:#10121a;color:#edf0fa;margin:0}main{max-width:920px;margin:50px auto;padding:0 22px}h1{font-size:2.3rem;margin-bottom:5px}p{color:#b9c0d1}.panel{background:#1b1f2b;border:1px solid #353b4a;border-radius:18px;padding:25px;margin:22px 0}label{display:block;margin:16px 0 8px}input,select,button{font:inherit}input[type=file]{width:100%}select,button{background:#30394b;color:white;border:1px solid #697489;border-radius:9px;padding:10px}button{background:#7357e8;border:0;cursor:pointer;padding:12px 22px}button:disabled{opacity:.5}img{max-width:100%;max-height:460px;border-radius:12px}a{color:#b9a8ff}.row{display:flex;gap:20px;flex-wrap:wrap;align-items:end}.hidden{display:none}#status,#status-mv,#status-sheet{white-space:pre-wrap}#viewer{width:100%;height:480px;background:#111722;border-radius:12px}.sheet-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:14px 0}.sheet-card{background:#111722;border:1px solid #353b4a;border-radius:10px;padding:10px}.sheet-card img{display:block;width:100%;height:180px;object-fit:contain}.sheet-card select{width:100%}
 </style>
-<style>#sheet-preview:not(.hidden){display:flex}#sheet-preview .sheet-card{flex:1 1 140px;max-width:220px;min-width:0}#sheet-preview #add-view{flex:0 0 52px;padding:0;font-size:2.4rem;border:2px dashed #697489;cursor:pointer}.crop-modal{position:fixed;inset:0;background:#080a10eF;z-index:20;display:flex;align-items:center;justify-content:center;padding:20px}.crop-dialog{background:#1b1f2b;border:1px solid #697489;border-radius:16px;padding:20px;max-width:min(94vw,1100px);max-height:94vh;overflow:auto}.crop-stage{position:relative;display:inline-block;max-width:88vw;max-height:70vh}.crop-stage img{display:block;max-width:88vw;max-height:70vh;width:auto;height:auto;user-select:none}.crop-box{position:absolute;border:2px solid #a995ff;background:#7357e844;box-sizing:border-box;cursor:move}.crop-handle{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #7357e8;border-radius:50%;transform:translate(-50%,-50%);z-index:2}.crop-handle.n{left:50%;top:0;cursor:ns-resize}.crop-handle.s{left:50%;top:100%;cursor:ns-resize}.crop-handle.e{left:100%;top:50%;cursor:ew-resize}.crop-handle.w{left:0;top:50%;cursor:ew-resize}.crop-handle.ne{left:100%;top:0;cursor:nesw-resize}.crop-handle.nw{left:0;top:0;cursor:nwse-resize}.crop-handle.se{left:100%;top:100%;cursor:nwse-resize}.crop-handle.sw{left:0;top:100%;cursor:nesw-resize}.crop-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}</style>
+<style>#sheet-preview:not(.hidden){display:flex;flex-wrap:wrap}#sheet-preview .sheet-card{flex:1 1 140px;max-width:220px;min-width:0}#sheet-preview #add-view{flex:0 0 52px;padding:0;font-size:2.4rem;border:2px dashed #697489;cursor:pointer}.crop-modal{position:fixed;inset:0;background:#080a10eF;z-index:20;display:flex;align-items:center;justify-content:center;padding:20px}.crop-dialog{background:#1b1f2b;border:1px solid #697489;border-radius:16px;padding:20px;max-width:min(94vw,1100px);max-height:94vh;overflow:auto}.crop-stage{position:relative;display:inline-block;max-width:88vw;max-height:70vh}.crop-stage img{display:block;max-width:88vw;max-height:70vh;width:auto;height:auto;user-select:none}.crop-box{position:absolute;border:2px solid #a995ff;background:#7357e844;box-sizing:border-box;cursor:move}.crop-handle{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #7357e8;border-radius:50%;transform:translate(-50%,-50%);z-index:2}.crop-handle.n{left:50%;top:0;cursor:ns-resize}.crop-handle.s{left:50%;top:100%;cursor:ns-resize}.crop-handle.e{left:100%;top:50%;cursor:ew-resize}.crop-handle.w{left:0;top:50%;cursor:ew-resize}.crop-handle.ne{left:100%;top:0;cursor:nesw-resize}.crop-handle.nw{left:0;top:0;cursor:nwse-resize}.crop-handle.se{left:100%;top:100%;cursor:nwse-resize}.crop-handle.sw{left:0;top:100%;cursor:nesw-resize}.crop-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}</style>
 <main><h1>Imagem para 3D</h1><p>Envie uma foto ou várias vistas. O app escolhe os motores sozinho, e as imagens ficam neste computador.</p>
 <section class="panel"><h2>Uma foto ou várias vistas</h2><details open><summary>Dicas para as fotos</summary><ul><li>Luz uniforme, sem sombras fortes nem reflexos estourados.</li><li>Fundo liso e o personagem inteiro na imagem, grande e nítido.</li><li>Todas as vistas na mesma pose e escala, com a cabeça e os pés na mesma altura.</li><li>Câmera reta, na altura do meio do corpo e de longe, para distorcer menos.</li><li>Pose em T ou em A, com braços afastados do corpo e pernas um pouco abertas: ajuda a forma e o esqueleto.</li></ul></details><p>Só a frente é obrigatória. Se tiver mais imagens do mesmo personagem, na mesma pose e escala e com fundo simples, elas melhoram a cor.</p>
 <label for="front">Frente</label><input id="front" type="file" accept="image/png,image/jpeg,image/webp">
@@ -26,7 +26,7 @@ body{font:16px system-ui;background:#10121a;color:#edf0fa;margin:0}main{max-widt
 <label for="feet">Pés</label><input id="feet" type="file" accept="image/png,image/jpeg,image/webp">
 <p>Na primeira geração, o programa baixa os pesos do modelo (cerca de 7,4 GB). Cada modelo leva alguns minutos.</p><label for="symmetry-mv">Simetria</label><select id="symmetry-mv"><option value="off">Desligada · mantém os dois lados como gerados</option><option value="left">Copiar o lado esquerdo do personagem para o direito</option><option value="right">Copiar o lado direito do personagem para o esquerdo</option></select><p>Use só se o personagem for igual dos dois lados: o que existir apenas no lado descartado some.</p><p><button id="generate-mv">Gerar modelo</button></p><p id="status-mv" role="status"></p></section>
 <section class="panel"><h2>Ou uma folha com várias vistas</h2><p>Envie a folha inteira de uma vez. O app encontra cada pose e dá o nome a ela pelo rótulo escrito ao lado (FRONT VIEW, LEFT SIDE VIEW, 3/4 VIEW…) ou, sem rótulo, pela forma. Confira os recortes antes de gerar. A foto integral também será guardada como referência “Completo”. As cores das vistas são projetadas na malha.</p>
-<label for="sheet">Completo — foto do turnaround todo</label><input id="sheet" type="file" accept="image/png,image/jpeg,image/webp">
+<label for="sheet">Completo — foto do turnaround (pode escolher várias folhas de uma vez)</label><input id="sheet" type="file" multiple accept="image/png,image/jpeg,image/webp">
 <label for="sheet-layout">Distribuição das vistas</label><select id="sheet-layout"><option value="auto" selected>Automática · encontra as poses e lê os rótulos</option><option value="row4">Quatro lado a lado</option><option value="row3">Três lado a lado</option><option value="row5">Cinco lado a lado</option><option value="row6">Seis lado a lado</option><option value="row8">Oito lado a lado</option><option value="row10">Dez lado a lado</option><option value="grid4">Quatro em grade 2 × 2</option><option value="grid6">Seis em grade 3 × 2</option><option value="grid8">Oito em grade 4 × 2</option><option value="grid10">Dez em grade 5 × 2</option><option value="column4">Quatro empilhadas</option></select>
 <div id="sheet-preview" class="sheet-grid hidden"></div><p>Clique em cada recorte para abrir a folha inteira. Ajuste e redimensione a moldura sobre a pose correspondente; depois escolha o nome da vista no campo abaixo do recorte. O cartão “+” adiciona mais pontos de vista. Em “Outra” você escreve a parte do corpo; essa imagem é salva como referência e não muda a forma nem a textura.</p><label for="symmetry-sheet">Simetria</label><select id="symmetry-sheet"><option value="off">Desligada · mantém os dois lados como gerados</option><option value="left">Copiar o lado esquerdo do personagem para o direito</option><option value="right">Copiar o lado direito do personagem para o esquerdo</option></select><p>Use só se o personagem for igual dos dois lados: o que existir apenas no lado descartado some.</p> <button id="generate-sheet" disabled>Gerar a partir da folha</button><p id="status-sheet" role="status"></p></section>
 <section id="result" class="panel hidden"><h2>Resultado</h2><div id="viewer"></div><p>Arraste para girar; use a roda do mouse para aproximar.</p>
@@ -68,7 +68,8 @@ function fileData(file){return new Promise((resolve,reject)=>{const reader=new F
 mvButton.onclick=async()=>{const views={};for(const view of Object.keys(viewLabels)){const input=document.querySelector('#'+view);if(!input)continue;const file=input.files[0];if(file){if(file.size>20*1024*1024){mvStatus.textContent=viewLabels[view]+': máximo de 20 MB';return}views[view]=file}}if(!views.front){mvStatus.textContent='Escolha a vista frontal.';return}mvButton.disabled=true;mvStatus.textContent='Enviando vistas...';document.querySelector('#result').classList.add('hidden');try{const payload={};for(const [view,file] of Object.entries(views))payload[view]=await fileData(file);payload.symmetry=document.querySelector('#symmetry-mv').value;const response=await fetch('/api/generate-mv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw Error(data.error||'Falha no envio');localStorage.setItem('image3d-last-job',data.id);watchJob(data.id,mvStatus,mvButton)}catch(e){mvButton.disabled=false;mvStatus.textContent=e.message}};
 async function appendDetailFiles(payload){for(const view of detailViews){const file=document.querySelector('#'+view).files[0];if(!file)continue;if(payload[view])throw Error(viewLabels[view]+' foi definido na folha e no campo separado. Escolha apenas um.');if(file.size>20*1024*1024)throw Error(viewLabels[view]+': máximo de 20 MB');payload[view]=await fileData(file)}}
 const sheetInput=document.querySelector('#sheet'),sheetLayout=document.querySelector('#sheet-layout'),sheetPreview=document.querySelector('#sheet-preview'),sheetButton=document.querySelector('#generate-sheet'),sheetStatus=document.querySelector('#status-sheet');
-let sheetParts=[],sheetVersion=0,sheetBitmap=null,sheetFile=null;
+let sheetParts=[],sheetVersion=0,sheets=[];
+const MAX_SHEETS=6;
 function sheetCells(layout){const count=Number(layout.match(/\d+$/)[0]);if(layout.startsWith('grid')){const columns=count/2;return Array.from({length:count},(_,i)=>[(i%columns)/columns,Math.floor(i/columns)/2,((i%columns)+1)/columns,(Math.floor(i/columns)+1)/2])}return Array.from({length:count},(_,i)=>layout.startsWith('column')?[0,i/count,1,(i+1)/count]:[i/count,0,(i+1)/count,1])}
 function defaultSheetViews(count){if(count<=6)return ['front','left','back','right','top','bottom'].slice(0,count);return ['front','front_left_34','left','back_left_34','back','back_right_34','right','front_right_34','top','bottom'].slice(0,count)}
 function cropEditor(part){
@@ -77,9 +78,10 @@ function cropEditor(part){
     const dialog=document.createElement('div');dialog.className='crop-dialog';
     const title=document.createElement('h3');title.textContent='Selecione a área desta pose';
     const hint=document.createElement('p');hint.textContent='Arraste a moldura para mover. Use qualquer ponto branco nas bordas ou nos cantos para redimensionar.';
-    const stage=document.createElement('div');stage.className='crop-stage';const picture=document.createElement('img');picture.src=part.sourceData;stage.appendChild(picture);
+    const stage=document.createElement('div');stage.className='crop-stage';let sheet=part.sheet;const picture=document.createElement('img');picture.src=sheet.source;stage.appendChild(picture);
+    const chooser=document.createElement('select');chooser.setAttribute('aria-label','Folha deste recorte');sheets.forEach((s,i)=>{const option=document.createElement('option');option.value=i;option.textContent='Folha '+(i+1)+' · '+s.name;chooser.appendChild(option)});chooser.value=sheets.indexOf(sheet);chooser.className=sheets.length>1?'':'hidden';chooser.onchange=()=>{sheet=sheets[Number(chooser.value)];picture.src=sheet.source};
     const box=document.createElement('div');box.className='crop-box';const handles={};for(const direction of ['n','ne','e','se','s','sw','w','nw']){const handle=document.createElement('div');handle.className='crop-handle '+direction;handle.dataset.direction=direction;box.appendChild(handle);handles[direction]=handle}stage.appendChild(box);
-    const actions=document.createElement('div');actions.className='crop-actions';const cancel=document.createElement('button');cancel.textContent='Cancelar';const save=document.createElement('button');save.textContent='Usar seleção';actions.append(cancel,save);dialog.append(title,hint,stage,actions);modal.append(dialog);document.body.append(modal);
+    const actions=document.createElement('div');actions.className='crop-actions';const cancel=document.createElement('button');cancel.textContent='Cancelar';const save=document.createElement('button');save.textContent='Usar seleção';actions.append(cancel,save);dialog.append(title,hint,chooser,stage,actions);modal.append(dialog);document.body.append(modal);
     let rect={x:part.bounds[0],y:part.bounds[1],w:part.bounds[2]-part.bounds[0],h:part.bounds[3]-part.bounds[1]},moving=false,resizing='',start;
     function draw(){box.style.left=(rect.x*100)+'%';box.style.top=(rect.y*100)+'%';box.style.width=(rect.w*100)+'%';box.style.height=(rect.h*100)+'%'}
     function point(e){const r=picture.getBoundingClientRect();return {x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))}}
@@ -87,26 +89,28 @@ function cropEditor(part){
     function move(e){const p=point(e),dx=p.x-start.point.x,dy=p.y-start.point.y;if(moving){rect.x=Math.max(0,Math.min(1-start.rect.w,start.rect.x+dx));rect.y=Math.max(0,Math.min(1-start.rect.h,start.rect.y+dy))}else if(resizing){const d=resizing;let left=start.rect.x,top=start.rect.y,right=left+start.rect.w,bottom=top+start.rect.h;if(d.includes('w'))left=Math.max(0,Math.min(right-.03,p.x));if(d.includes('e'))right=Math.min(1,Math.max(left+.03,p.x));if(d.includes('n'))top=Math.max(0,Math.min(bottom-.03,p.y));if(d.includes('s'))bottom=Math.min(1,Math.max(top+.03,p.y));rect={x:left,y:top,w:right-left,h:bottom-top}}draw()}
     function up(){moving=false;resizing='';window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)}
     box.addEventListener('pointerdown',e=>down(e));for(const [direction,handle] of Object.entries(handles))handle.addEventListener('pointerdown',e=>down(e,direction));cancel.onclick=()=>{modal.remove();resolve(null)};
-    save.onclick=async()=>{save.disabled=true;try{if(!sheetBitmap)throw Error('Selecione a folha novamente.');const canvas=document.createElement('canvas'),x=Math.round(sheetBitmap.width*rect.x),y=Math.round(sheetBitmap.height*rect.y),w=Math.min(Math.round(sheetBitmap.width*rect.w),sheetBitmap.width-x),h=Math.min(Math.round(sheetBitmap.height*rect.h),sheetBitmap.height-y);if(w<1||h<1||w*h>16_000_000)throw Error('A seleção é grande demais ou está vazia; ajuste a moldura.');canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(sheetBitmap,x,y,w,h,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,'image/webp',.95));if(!blob||blob.size>20*1024*1024)throw Error('O recorte ultrapassou 20 MB. Reduza a área.');const data=await fileData(blob);part.bounds=[rect.x,rect.y,rect.x+rect.w,rect.y+rect.h];part.data=data;part.picture.src=data;sheetStatus.textContent='Recorte atualizado. Confira a prévia e escolha a pose antes de gerar.';modal.remove();resolve(data)}catch(error){hint.textContent=error.message;save.disabled=false}};
+    save.onclick=async()=>{save.disabled=true;try{const bitmap=sheet.bitmap,canvas=document.createElement('canvas'),x=Math.round(bitmap.width*rect.x),y=Math.round(bitmap.height*rect.y),w=Math.min(Math.round(bitmap.width*rect.w),bitmap.width-x),h=Math.min(Math.round(bitmap.height*rect.h),bitmap.height-y);if(w<1||h<1||w*h>16_000_000)throw Error('A seleção é grande demais ou está vazia; ajuste a moldura.');canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(bitmap,x,y,w,h,0,0,w,h);const blob=await new Promise(r=>canvas.toBlob(r,'image/webp',.95));if(!blob||blob.size>20*1024*1024)throw Error('O recorte ultrapassou 20 MB. Reduza a área.');const data=await fileData(blob);part.bounds=[rect.x,rect.y,rect.x+rect.w,rect.y+rect.h];part.data=data;part.sheet=sheet;part.picture.src=data;sheetStatus.textContent='Recorte atualizado. Confira a prévia e escolha a pose antes de gerar.';modal.remove();resolve(data)}catch(error){hint.textContent=error.message;save.disabled=false}};
     picture.onload=draw;
   })
 }
-function sheetCard(data,sourceData,bounds,view){
+function sheetCard(data,sheet,bounds,view){
   const card=document.createElement('div'),picture=document.createElement('img'),label=document.createElement('label'),title=document.createElement('span'),select=document.createElement('select'),name=document.createElement('input');
   card.className='sheet-card';picture.src=data;picture.title='Clique para selecionar manualmente na folha inteira';picture.style.cursor='crosshair';
   for(const [value,text] of [...Object.entries(viewLabels).filter(([key])=>key!=='complete'),['custom','Outra (escrever)'],['skip','Ignorar']]){const option=document.createElement('option');option.value=value;option.textContent=text;select.appendChild(option)}
   name.type='text';name.maxLength=40;name.placeholder='Ex.: ombreira esquerda';name.className='hidden';name.style.cssText='box-sizing:border-box;width:100%;margin-top:6px;background:#30394b;color:white;border:1px solid #697489;border-radius:9px;padding:10px';
-  select.onchange=()=>{name.classList.toggle('hidden',select.value!=='custom');if(select.value==='custom')name.focus()};select.value=view;
+  select.onchange=()=>{name.classList.toggle('hidden',select.value!=='custom');if(select.value==='custom')name.focus();takeView(part)};select.value=view;
   label.append(title,select);card.append(picture,label,name);
-  const part={data,sourceData,bounds,select,name,picture,card,title};picture.onclick=()=>cropEditor(part);numberSheetCard(part,sheetParts.length+1);return part;
+  const part={data,sheet,bounds,select,name,picture,card,title};picture.onclick=()=>cropEditor(part);numberSheetCard(part,sheetParts.length+1);return part;
 }
+// The latest choice wins: a view picked here is released by the crop that had it.
+function takeView(part){const view=part.select.value;if(view==='skip'||view==='custom')return;for(const other of sheetParts){if(other===part||other.select.value!==view)continue;other.select.value='skip';sheetStatus.textContent=viewLabels[view]+' agora é o recorte escolhido por último; '+other.title.textContent.split(' · nome')[0]+' passou para Ignorar.'}}
 function numberSheetCard(part,number){part.title.textContent='Recorte '+number;part.picture.alt='Prévia do recorte '+number;part.name.setAttribute('aria-label','Parte do corpo do recorte '+number)}
 function addViewButton(){
   const add=document.createElement('button');add.type='button';add.id='add-view';add.className='sheet-card';add.textContent='+';add.title='Adicionar ponto de vista';add.setAttribute('aria-label','Adicionar ponto de vista');
   
   add.onclick=async()=>{
     const version=sheetVersion,used=new Set(sheetParts.map(p=>p.select.value)),free=Object.keys(viewLabels).find(key=>key!=='complete'&&!used.has(key))||'custom';
-    const source=await fileData(sheetFile),part=sheetCard(source,source,[.3,.2,.7,.8],free);
+    const part=sheetCard(sheets[0].source,sheets[0],[.3,.2,.7,.8],free);
     if(!await cropEditor(part)||version!==sheetVersion)return;
     const remove=document.createElement('button');remove.type='button';remove.textContent='Remover';remove.style.cssText='width:100%;margin-top:6px;background:#30394b;border:1px solid #697489';
     remove.onclick=()=>{sheetParts=sheetParts.filter(p=>p!==part);part.card.remove();sheetParts.forEach((p,i)=>numberSheetCard(p,i+1))};
@@ -114,34 +118,63 @@ function addViewButton(){
   };
   return add;
 }
+async function cutSheet(file,number,version){
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>80*1024*1024)throw Error(file.name+': use PNG, JPG ou WebP de até 80 MB.');
+  const bitmap=await createImageBitmap(file),sheet={name:file.name,bitmap,source:await fileData(file)};
+  if(version!==sheetVersion){bitmap.close();return false}
+  sheets.push(sheet);
+  if(bitmap.width*bitmap.height>48_000_000)throw Error(file.name+': a folha deve ter no máximo 48 megapixels.');
+  let cells,defaults,hows=[];
+  if(sheetLayout.value==='auto'){
+    const response=await fetch('/api/sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:sheet.source})}),found=await response.json();
+    if(version!==sheetVersion)return false;
+    if(!response.ok)throw Error(found.error||'Falha ao analisar a folha');
+    if(found.views.length){cells=found.views.map(v=>v.bounds);defaults=found.views.map(v=>v.view);hows=found.views.map(v=>v.how)}
+  }
+  if(!cells){cells=sheetCells(sheetLayout.value==='auto'?'row4':sheetLayout.value);defaults=defaultSheetViews(cells.length)}
+  for(let i=0;i<cells.length;i++){
+    if(version!==sheetVersion)return false;
+    const [x0,y0,x1,y1]=cells[i],left=Math.round(x0*bitmap.width),top=Math.round(y0*bitmap.height),width=Math.round(x1*bitmap.width)-left,height=Math.round(y1*bitmap.height)-top;
+    if(width*height>16_000_000)throw Error('Cada vista deve ter no máximo 16 megapixels.');
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    canvas.getContext('2d').drawImage(bitmap,left,top,width,height,0,0,width,height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.95));
+    if(!blob||blob.size>20*1024*1024)throw Error('Um recorte ultrapassou 20 MB. Reduza a imagem.');
+    const data=await fileData(blob);if(version!==sheetVersion)return false;
+    const part=sheetCard(data,sheet,[x0,y0,x1,y1],defaults[i]);
+    part.how=hows[i];part.pixels=width*height;
+    if(number)part.title.textContent='Folha '+number+' · '+part.title.textContent;
+    if(hows[i])part.title.textContent+=hows[i]==='texto'?' · nome pelo rótulo':' · nome pela forma';
+    sheetPreview.appendChild(part.card);sheetParts.push(part);
+  }
+  return true;
+}
+// Each view is used once: across sheets the one named by its label wins, then the larger one.
+function ignoreRepeatedViews(){
+  const best=new Map(),rank=p=>(p.how==='texto'?1e12:0)+p.pixels;let ignored=0;
+  for(const part of sheetParts){const view=part.select.value;if(view==='skip'||view==='custom')continue;const other=best.get(view);if(!other){best.set(view,part);continue}
+    const loser=rank(part)>rank(other)?other:part;if(loser===other)best.set(view,part);loser.select.value='skip';loser.title.textContent+=' · vista repetida';ignored++}
+  return ignored;
+}
 async function previewSheet(){
-  const version=++sheetVersion,file=sheetInput.files[0];
-  if(sheetBitmap){sheetBitmap.close();sheetBitmap=null}sheetParts=[];sheetButton.disabled=true;sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent='';
-  if(!file)return;
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>80*1024*1024){sheetStatus.textContent='Use PNG, JPG ou WebP de até 80 MB.';return}
+  const version=++sheetVersion,files=[...sheetInput.files];
+  for(const sheet of sheets)sheet.bitmap.close();
+  sheets=[];sheetParts=[];sheetButton.disabled=true;sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent='';
+  if(!files.length)return;
   try{
-    sheetStatus.textContent='Preparando os recortes...';
-    const bitmap=await createImageBitmap(file);
-    try{
-      if(bitmap.width*bitmap.height>48_000_000)throw Error('A folha deve ter no máximo 48 megapixels.');
-      let cells,defaults,hows=[],summary='Clique em qualquer recorte para ajustar manualmente a área que representa a pose.';if(sheetLayout.value==='auto'){sheetStatus.textContent='Procurando as poses e lendo os rótulos...';const response=await fetch('/api/sheet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:await fileData(file)})}),found=await response.json();if(version!==sheetVersion)return;if(!response.ok)throw Error(found.error||'Falha ao analisar a folha');if(found.views.length){cells=found.views.map(v=>v.bounds);defaults=found.views.map(v=>v.view);hows=found.views.map(v=>v.how);const byText=hows.filter(h=>h==='texto').length;summary=found.views.length+' poses encontradas: '+byText+' nomeadas pelo rótulo e '+(found.views.length-byText)+' pela forma. Confira os nomes; clique num recorte para ajustar a área ou use o + para outra vista.'}else{summary='Nenhuma pose encontrada automaticamente; usei quatro lado a lado. Ajuste os recortes.'}}if(!cells){cells=sheetCells(sheetLayout.value==='auto'?'row4':sheetLayout.value);defaults=defaultSheetViews(cells.length)}sheetBitmap=bitmap;sheetFile=file;
-      for(let i=0;i<cells.length;i++){
-        if(version!==sheetVersion)return;
-        const [x0,y0,x1,y1]=cells[i],left=Math.round(x0*bitmap.width),top=Math.round(y0*bitmap.height),right=Math.round(x1*bitmap.width),bottom=Math.round(y1*bitmap.height),width=right-left,height=bottom-top;
-        if(width*height>16_000_000)throw Error('Cada vista deve ter no máximo 16 megapixels.');
-        const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-        canvas.getContext('2d').drawImage(bitmap,left,top,width,height,0,0,width,height);
-        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.95));
-        if(!blob||blob.size>20*1024*1024)throw Error('Um recorte ultrapassou 20 MB. Reduza a imagem.');
-        const data=await fileData(blob);if(version!==sheetVersion)return;
-        const part=sheetCard(data,await fileData(file),[x0,y0,x1,y1],defaults[i]);if(hows[i])part.title.textContent+=hows[i]==='texto'?' · nome pelo rótulo':' · nome pela forma';sheetPreview.appendChild(part.card);sheetParts.push(part);
-      }
-      if(version!==sheetVersion)return;
-      sheetPreview.appendChild(addViewButton());sheetPreview.classList.remove('hidden');sheetButton.disabled=false;sheetStatus.textContent=summary;
-    }finally{if(version!==sheetVersion){bitmap.close()}else{sheetBitmap=bitmap}}
+    if(files.length>MAX_SHEETS)throw Error('Escolha no máximo '+MAX_SHEETS+' folhas por vez.');
+    for(let n=0;n<files.length;n++){
+      sheetStatus.textContent=files.length>1?'Lendo a folha '+(n+1)+' de '+files.length+'...':'Procurando as poses e lendo os rótulos...';
+      if(!await cutSheet(files[n],files.length>1?n+1:0,version))return;
+    }
+    const ignored=ignoreRepeatedViews(),used=sheetParts.filter(p=>p.select.value!=='skip'),byText=used.filter(p=>p.how==='texto').length;
+    let summary=used.length+' vistas em '+files.length+(files.length>1?' folhas':' folha')+': '+byText+' nomeadas pelo rótulo.';
+    if(ignored)summary+=' '+ignored+' repetidas ficaram como Ignorar; troque no menu se preferir a outra.';
+    summary+=' Confira os nomes; clique num recorte para ajustar a área ou use o + para outra vista.';
+    sheetPreview.appendChild(addViewButton());sheetPreview.classList.remove('hidden');sheetButton.disabled=false;sheetStatus.textContent=summary;
   }catch(e){if(version===sheetVersion){sheetParts=[];sheetPreview.replaceChildren();sheetPreview.classList.add('hidden');sheetStatus.textContent=e.message}}
 }
 sheetInput.addEventListener('change',previewSheet);sheetLayout.addEventListener('change',previewSheet);
-sheetButton.onclick=async()=>{const payload={},custom=[];for(const part of sheetParts){const view=part.select.value;if(view==='skip')continue;if(view==='custom'){const name=part.name.value.trim();if(!name){sheetStatus.textContent='Escreva o nome da parte em cada recorte marcado como Outra.';part.name.focus();return}custom.push({name,image:part.data});continue}if(payload[view]){sheetStatus.textContent='Cada lado deve aparecer apenas uma vez.';return}payload[view]=part.data}if(!payload.front){sheetStatus.textContent='Marque um recorte como frente.';return}sheetButton.disabled=true;sheetStatus.textContent='Enviando os recortes...';document.querySelector('#result').classList.add('hidden');try{payload.complete=await fileData(sheetInput.files[0]);await appendDetailFiles(payload);if(custom.length)payload.custom=custom;payload.symmetry=document.querySelector('#symmetry-sheet').value;const response=await fetch('/api/generate-mv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw Error(data.error||'Falha no envio');localStorage.setItem('image3d-last-job',data.id);watchJob(data.id,sheetStatus,sheetButton)}catch(e){sheetButton.disabled=false;sheetStatus.textContent=e.message}};
+sheetButton.onclick=async()=>{const payload={},custom=[];for(const part of sheetParts){const view=part.select.value;if(view==='skip')continue;if(view==='custom'){const name=part.name.value.trim();if(!name){sheetStatus.textContent='Escreva o nome da parte em cada recorte marcado como Outra.';part.name.focus();return}custom.push({name,image:part.data});continue}if(payload[view]){sheetStatus.textContent=viewLabels[view]+' está em dois recortes; deixe um deles como Ignorar.';return}payload[view]=part.data}if(!payload.front){sheetStatus.textContent='Marque um recorte como frente.';return}sheetButton.disabled=true;sheetStatus.textContent='Enviando os recortes...';document.querySelector('#result').classList.add('hidden');try{payload.complete=sheets[0].source;if(sheets.length>1)payload.sheets=sheets.slice(1).map(s=>s.source);await appendDetailFiles(payload);if(custom.length)payload.custom=custom;payload.symmetry=document.querySelector('#symmetry-sheet').value;const response=await fetch('/api/generate-mv',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw Error(data.error||'Falha no envio');localStorage.setItem('image3d-last-job',data.id);watchJob(data.id,sheetStatus,sheetButton)}catch(e){sheetButton.disabled=false;sheetStatus.textContent=e.message}};
 const previous=localStorage.getItem('image3d-last-job');if(previous)watchJob(previous);
 </script></html>
