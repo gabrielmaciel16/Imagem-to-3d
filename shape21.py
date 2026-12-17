@@ -18,7 +18,8 @@ WEIGHTS = ROOT / "models" / "hunyuan21-int8" / "hunyuan_3d_v2.1.safetensors"
 
 
 def ready():
-    return PYTHON.is_file() and RUNNER.is_file() and WEIGHTS.is_file()
+    """Installed; the weights come down on the first generation if they are not here yet."""
+    return PYTHON.is_file() and RUNNER.is_file()
 
 
 def squared(picture, margin=1.15):

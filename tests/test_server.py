@@ -99,6 +99,25 @@ def test_removed_single_image_engine_says_so():
         assert status == 410 and "TripoSR" in json.loads(body)["error"]
 
 
+def test_quad_version_over_http():
+    with tempfile.TemporaryDirectory() as temp, server() as port:
+        app.JOBS = Path(temp)
+        job_id = "5" * 32
+        folder = app.JOBS / job_id / "0"
+        folder.mkdir(parents=True)
+        trimesh.creation.icosphere(subdivisions=6).export(folder / "mesh-mv.glb")
+        cut_out((40, 120, 200)).save(folder / "front.png")
+        status, _, _ = call(port, "POST", f"/api/texture/{job_id}", {"Content-Type": "application/json"},
+                            json.dumps({"resolution": 1024, "quads": "sim"}))
+        assert status == 400
+        status, _, _ = call(port, "POST", f"/api/texture/{job_id}", {"Content-Type": "application/json"},
+                            json.dumps({"resolution": 1024, "quads": True}))
+        assert status == 202
+        job = wait(f"http://127.0.0.1:{port}", job_id)
+        assert job["textured"] and 14000 <= job["faces"] <= 26000, job
+        assert "quadriláteros" in job["message"], job["message"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, check in list(globals().items()):

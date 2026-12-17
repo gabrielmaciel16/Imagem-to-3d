@@ -1,8 +1,14 @@
 """Light version of a mesh, and what is needed to bake the lost detail onto it."""
 
+from pathlib import Path
+import subprocess
+import tempfile
+
 import numpy as np
 from scipy.spatial import cKDTree
 import trimesh
+
+INSTANT_MESHES = Path(__file__).resolve().parent / "tools" / "instant-meshes" / "Instant Meshes.exe"
 
 
 def decimate(mesh, faces):
@@ -73,3 +79,33 @@ def tangent_frame(vertices, faces, uv, normals):
     across = np.cross(normals, tangents)
     handedness = np.where(np.einsum("ij,ij->i", across, bitangents) < 0, -1.0, 1.0)
     return tangents, across * handedness[:, None]
+
+
+def quads_ready():
+    return INSTANT_MESHES.is_file()
+
+
+def quad_remesh(mesh, quads):
+    """Even quad mesh of about `quads` faces from Instant Meshes, stored as triangle pairs.
+
+    Quads follow the shape, which suits editing and rigging; the small detail is
+    carried by the normal map baked from the original afterwards.
+    """
+    from mesh_tools import repair
+
+    with tempfile.TemporaryDirectory() as temp:
+        source, output = Path(temp) / "in.obj", Path(temp) / "out.obj"
+        mesh.export(source)
+        # In pure-quad mode every face of the field is split in four, so ask for a quarter.
+        result = subprocess.run([str(INSTANT_MESHES), "-o", str(output), "-f", str(max(100, quads // 4)),
+                                 "-d", "-c", "30", str(source)], capture_output=True, text=True, timeout=1800)
+        if result.returncode or not output.is_file():
+            raise RuntimeError("Instant Meshes falhou: " + (result.stderr or result.stdout)[-800:])
+        remeshed = trimesh.load(output, force="mesh", process=False)
+    remeshed.merge_vertices()
+    parts = remeshed.split(only_watertight=False)
+    if len(parts) > 1:  # loose bits the field could not tie to the body
+        keep = [part for part in parts if len(part.faces) >= 0.01 * len(remeshed.faces)]
+        remeshed = trimesh.util.concatenate(keep)
+    print(f"Malha de quadriláteros: {len(remeshed.faces) // 2} quadriláteros", flush=True)
+    return repair(remeshed)

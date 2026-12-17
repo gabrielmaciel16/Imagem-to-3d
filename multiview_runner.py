@@ -83,6 +83,7 @@ def main():
         parser.add_argument(f"--{view}", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--shape", choices=("auto", "mv", "21"), default="auto")
+    parser.add_argument("--symmetry", choices=("off", "left", "right"), default="off")
     parser.add_argument("--steps", type=int, default=30)
     parser.add_argument("--resolution", type=int, default=256)
     args = parser.parse_args()
@@ -103,9 +104,10 @@ def main():
 
     mesh = shape21.choose(args.shape, images["front"], shape21.generate,
                           lambda: multiview_shape(args, images), shape21.ready())
-    from mesh_tools import repair
+    from mesh_tools import repair, symmetrize
 
     mesh = repair(clean_mesh(mesh))
+    mesh = symmetrize(mesh, args.symmetry)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     mesh.export(args.output)
     print(f"Salvo: {args.output}", flush=True)

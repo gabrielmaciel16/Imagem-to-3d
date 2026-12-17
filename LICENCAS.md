@@ -4,11 +4,10 @@ Resumo para orientação, lido dos arquivos de licença incluídos neste projeto
 
 | Motor | Arquivo | Uso comercial | Restrições principais |
 |---|---|---|---|
-| TripoSR | `engine/LICENSE` | Sim (MIT) | Manter o aviso de copyright ao redistribuir o código. |
 | Hunyuan3D-2mv (turnaround) | `multiview-engine/LICENSE` | Sim, com limites | Ver abaixo. |
 | Stable Fast 3D | `stable-fast-3d/LICENSE.md` | Grátis com receita anual abaixo de US$ 1 milhão | Uso comercial exige registro em https://stability.ai/community-license. |
 | Hunyuan3D-2.1 low-VRAM | `hunyuan21-lowvram/LICENSE-HUNYUAN-3D-2.1.txt` | Ler antes de usar | Licença própria da Tencent, mais o fork em `LICENSE`. |
-| TRELLIS.2 | `trellis2-lowvram/LICENSE` | Ler antes de usar | O fork traz dependências com licenças próprias. |
+| Instant Meshes | `tools/instant-meshes`, licença em https://github.com/wjakob/instant-meshes/blob/master/LICENSE.txt | Sim (BSD de 3 cláusulas) | Manter o aviso de copyright ao redistribuir o programa. |
 
 ## Hunyuan3D 2.0 Community License (Tencent)
 

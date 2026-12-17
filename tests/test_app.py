@@ -222,6 +222,11 @@ def test_turnaround_shape_engine_can_be_chosen():
                 assert code == 202, answer
                 wait(base, answer["id"])
                 assert f"--shape {shape or 'auto'}" in (app.JOBS / answer["id"] / "0" / "argv.txt").read_text()
+            code, _ = request(f"{base}/api/generate-mv", {"front": picture, "symmetry": "middle"})
+            assert code == 400
+            code, answer = request(f"{base}/api/generate-mv", {"front": picture, "symmetry": "left"})
+            wait(base, answer["id"])
+            assert "--symmetry left" in (app.JOBS / answer["id"] / "0" / "argv.txt").read_text()
             app.shape21_ready = lambda: False
             code, answer = request(f"{base}/api/generate-mv", {"front": picture, "shape": "21"})
             assert code == 503 and "2.1" in answer["error"], answer

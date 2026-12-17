@@ -15,8 +15,11 @@ def main():
         raise SystemExit("Execute com Python 3.11")
     directory = ROOT / ("hunyuan21-lowvram" if args.engine == "hunyuan21" else "trellis2-lowvram")
     if args.engine == "hunyuan21":
+        import torch
+
+        major, minor = torch.cuda.get_device_capability(0)  # 86 is an RTX 30, 89 an RTX 40
         subprocess.run([sys.executable, str(directory / "setup.py"), sys.executable,
-                        str(directory), "86", "126"], check=True)
+                        str(directory), f"{major}{minor}", "126"], check=True)
     else:
         subprocess.run([sys.executable, "-m", "venv", str(directory / "venv")], check=True)
         python = directory / "venv/Scripts/python.exe"

@@ -1,4 +1,4 @@
-"""Local image-to-3D interface backed by the open TripoSR inference script."""
+"""Local image-to-3D interface: Hunyuan3D shape, texture from the user's views."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +14,6 @@ import re
 import shutil
 from PIL import Image
 import subprocess
-import sys
 import threading
 import uuid
 
@@ -23,7 +22,6 @@ import shape21
 
 
 ROOT = Path(__file__).resolve().parent
-ENGINE = ROOT / "engine" / "run.py"
 JOBS = ROOT / "jobs"
 VERSION = app_version.fingerprint(ROOT)  # of the code this process loaded
 HTML = (ROOT / "index.html").read_bytes()
@@ -45,10 +43,11 @@ MV_RUNNER = ROOT / "multiview_runner.py"
 TEXTURE_RUNNER = ROOT / "texture_runner.py"
 SF3D_ROOT = ROOT / "stable-fast-3d"
 SF3D_RUNNER = ROOT / "sf3d_runner.py"
-SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
+SF3D_PYTHON = ROOT / ".venv-sf3d" / "Scripts" / "python.exe"
 RIG_RUNNER = ROOT / "rig_blender.py"
 PAINT_RUNNER = ROOT / "paint_runner.py"
 FACE_BUDGETS = (0, 10_000, 30_000)  # 0 keeps the generated mesh
+QUAD_BUDGET = 10_000  # quads asked of Instant Meshes
 MAX_CUSTOM_PARTS = 20  # reference pictures with a typed body part name
 MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
 # (octree resolution, diffusion steps) of the multiview shape model
@@ -58,6 +57,12 @@ lock = threading.Lock()
 gpu_lock = threading.Lock()
 LOW_MEMORY_ENGINES = {"hunyuan21": ROOT / "hunyuan21-lowvram/venv/Scripts/python.exe",
                       "trellis2": ROOT / "trellis2-lowvram/venv/Scripts/python.exe"}
+
+
+def mesh_lod_ready():
+    import mesh_lod
+
+    return mesh_lod.quads_ready()
 
 
 def shape21_ready():
@@ -207,7 +212,7 @@ def shape_mesh(folder):
 
 
 def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0,
-                 reduce_lighting=0.0, normal_strength=0.0, materials=None, faces=0):
+                 reduce_lighting=0.0, normal_strength=0.0, materials=None, faces=0, quads=0):
     folder = JOBS / job_id / "0"
     output = folder / output_name
     temporary = folder / (output.stem + "-next.glb")
@@ -217,7 +222,7 @@ def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0
                "--metallic", str(metallic), "--roughness", str(roughness),
                "--reduce-lighting", str(reduce_lighting),
                "--normal-strength", str(normal_strength),
-               "--faces", str(faces),
+               "--faces", str(faces), "--quads", str(quads),
                "--info", str(temporary.with_suffix(".json"))]
     if materials:
         choices = folder / "materials.json"
@@ -246,6 +251,8 @@ def recolor_job(job_id, source_name, output_name, *options):
         available = (folder / output_name).is_file()
         info = texture_info(folder, output_name) if available else {}
         count = f" ({info['faces']:,} triângulos)".replace(",", ".") if info.get("faces") else ""
+        if options and options[-1]:
+            count += ", em quadriláteros"
         with lock:
             jobs[job_id] = {
                 "status": "done",
@@ -264,7 +271,7 @@ def recolor_job(job_id, source_name, output_name, *options):
 
 
 def upright_mesh(job_id):
-    """Export a Y-up GLB while leaving the original TripoSR mesh intact."""
+    """Y-up GLB of a model made by the removed TripoSR engine, so old jobs still open."""
     import numpy as np
     import trimesh
 
@@ -286,36 +293,6 @@ def upright_mesh(job_id):
     temporary.write_bytes(scene.export(file_type="glb"))
     temporary.replace(upright)
     return upright
-
-
-def run_job(job_id, image_path, quality, remove_bg):
-    folder = JOBS / job_id
-    command = [sys.executable, str(ENGINE), str(image_path), "--output-dir", str(folder),
-               "--model-save-format", "glb", "--mc-resolution", str(quality)]
-    if not remove_bg:
-        command.append("--no-remove-bg")
-    try:
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
-        with gpu_lock:
-            result = subprocess.run(command, cwd=ENGINE.parent, text=True, capture_output=True, env=env)
-        mesh = upright_mesh(job_id) if result.returncode == 0 else None
-        if mesh is not None:
-            with lock:
-                jobs[job_id] = {"status": "running", "message": "Aplicando textura e cores..."}
-        textured, texture_error = texture_mesh(job_id, "mesh-upright-v2.glb", "mesh-single-textured.glb") if mesh is not None else (False, "")
-        preview = folder / "0" / "input.png"
-        with lock:
-            jobs[job_id] = {
-                "status": "done" if mesh is not None else "error",
-                "message": ("Modelo com textura pronto" if textured else "Modelo pronto; textura indisponível: " + texture_error) if mesh is not None else (result.stderr or result.stdout)[-1800:],
-                "mesh": f"/files/{job_id}/0/{'mesh-single-textured.glb' if textured else 'mesh-upright-v2.glb'}" if mesh is not None else None,
-                "textured": textured,
-                "preview": f"/files/{job_id}/0/input.png" if preview.is_file() else None,
-            }
-    except Exception as exc:
-        with lock:
-            jobs[job_id] = {"status": "error", "message": str(exc)}
 
 
 def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
@@ -346,9 +323,10 @@ def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
             jobs[job_id] = {"status": "error", "message": str(exc), "engine": "sf3d"}
 
 
-def run_multiview_job(job_id, views, detail="normal", shape="auto"):
+def run_multiview_job(job_id, views, detail="normal", shape="auto", symmetry="off"):
     folder = JOBS / job_id / "0"
-    command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb"), "--shape", shape]
+    command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb"), "--shape", shape,
+               "--symmetry", symmetry]
     for view in MODEL_VIEWS:
         if view in views:
             command += [f"--{view}", str(views[view])]
@@ -577,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Envio grande demais")
                 data = json.loads(self.rfile.read(size)) if size else {}
                 if not isinstance(data, dict) or set(data) - {"resolution", "references", "metallic", "roughness", "reduce_lighting",
-                                                                  "normal_strength", "materials", "faces"}:
+                                                                  "normal_strength", "materials", "faces", "quads"}:
                     raise ValueError("Opções de textura inválidas")
                 texture_size = data.get("resolution", 2048)
                 if texture_size not in (1024, 2048):
@@ -590,6 +568,11 @@ class Handler(BaseHTTPRequestHandler):
                 faces = data.get("faces", 0)
                 if type(faces) is not int or faces not in FACE_BUDGETS:
                     raise ValueError("Tamanho de malha inválido")
+                quads = data.get("quads", False)
+                if type(quads) is not bool:
+                    raise ValueError("Opção de quadriláteros inválida")
+                if quads and not mesh_lod_ready():
+                    raise ValueError("Instant Meshes não está instalado (tools/instant-meshes)")
                 if not isinstance(materials, list) or len(materials) > 12 or not all(
                         isinstance(m, dict) and set(m) == {"color", "material"} and m["material"] in MATERIAL_NAMES
                         and isinstance(m["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])
@@ -623,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
                     picture.save(folder / "input.png")
             output = "mesh-mv-textured.glb" if source == "mesh-mv.glb" else "mesh-single-textured.glb"
             threading.Thread(target=recolor_job, args=(job_id, source, output, texture_size, metallic, roughness, reduce_lighting,
-                                                       normal_strength, materials, faces), daemon=True).start()
+                                                       normal_strength, materials, faces, QUAD_BUDGET if quads else 0), daemon=True).start()
             return self.respond(202, json.dumps({"id": job_id}).encode())
         if self.path == "/api/generate-mv":
             return self.generate_multiview()
@@ -639,13 +622,10 @@ class Handler(BaseHTTPRequestHandler):
         extensions = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
         if mime not in extensions:
             return self.respond(415, b'{"error":"Use PNG, JPG ou WebP"}')
-        quality = self.headers.get("X-Quality", "256")
-        if quality not in {"128", "192", "256"}:
-            return self.respond(400, b'{"error":"Qualidade invalida"}')
         engine = self.headers.get("X-Engine", "triposr").lower()
         if engine == "triposr":
             return self.respond(410, json.dumps({"error": "TripoSR foi removido. Use a página principal, que escolhe o motor sozinha."}).encode())
-        if engine not in {"triposr", "sf3d", "hunyuan21", "trellis2"}:
+        if engine not in {"sf3d", "hunyuan21", "trellis2"}:
             return self.respond(400, b'{"error":"Motor invalido"}')
         try:
             texture_size = int(self.headers.get("X-Texture-Resolution", "1024"))
@@ -662,8 +642,6 @@ class Handler(BaseHTTPRequestHandler):
         elif engine == "sf3d":
             if not SF3D_ROOT.is_dir() or not SF3D_RUNNER.is_file() or not SF3D_PYTHON.is_file() or not sf3d_dependencies_ready():
                 return self.respond(503, b'{"error":"Stable Fast 3D ainda precisa das dependencias compiladas. Consulte instalar-sf3d.ps1."}')
-        elif not ENGINE.is_file():
-            return self.respond(503, b'{"error":"Motor TripoSR nao encontrado"}')
         job_id = uuid.uuid4().hex
         folder = JOBS / job_id
         folder.mkdir(parents=True, exist_ok=False)
@@ -680,12 +658,10 @@ class Handler(BaseHTTPRequestHandler):
         remove_bg = self.headers.get("X-Remove-Background", "true") == "true"
         if engine in LOW_MEMORY_ENGINES:
             threading.Thread(target=run_low_memory_job, args=(job_id, image_path, engine, texture_size, remove_bg), daemon=True).start()
-        elif engine == "sf3d":
+        else:
             with lock:
                 jobs[job_id] = {"status": "running", "message": "Stable Fast 3D gerando forma, UV e materiais...", "engine": "sf3d"}
             threading.Thread(target=run_sf3d_job, args=(job_id, image_path, texture_size, remove_bg, remesh), daemon=True).start()
-        else:
-            threading.Thread(target=run_job, args=(job_id, image_path, quality, remove_bg), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
     def generate_multiview(self):
@@ -707,6 +683,9 @@ class Handler(BaseHTTPRequestHandler):
             shape = data.pop("shape", "auto") if isinstance(data, dict) else "auto"
             if shape not in ("auto", "mv", "21"):
                 raise ValueError("Motor de forma inválido")
+            symmetry = data.pop("symmetry", "off") if isinstance(data, dict) else "off"
+            if symmetry not in ("off", "left", "right"):
+                raise ValueError("Opção de simetria inválida")
             custom = data.pop("custom", []) if isinstance(data, dict) else []
             if not isinstance(custom, list) or len(custom) > MAX_CUSTOM_PARTS:
                 raise ValueError(f"Use no máximo {MAX_CUSTOM_PARTS} partes com nome próprio")
@@ -770,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             (folder / "partes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
         with lock:
             jobs[job_id] = {"status": "running", "message": "Gerando o modelo..."}
-        threading.Thread(target=run_multiview_job, args=(job_id, paths, detail, shape), daemon=True).start()
+        threading.Thread(target=run_multiview_job, args=(job_id, paths, detail, shape, symmetry), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
 

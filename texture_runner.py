@@ -538,6 +538,7 @@ def main():
     parser.add_argument("--reduce-lighting", type=float, default=0.0)
     parser.add_argument("--normal-strength", type=float, default=0.0)
     parser.add_argument("--faces", type=int, default=0, help="triângulos da versão leve (0 = original)")
+    parser.add_argument("--quads", type=int, default=0, help="quadriláteros do Instant Meshes (0 = não usar)")
     parser.add_argument("--materials", type=Path, help="JSON: [{color, material}]")
     parser.add_argument("--info", type=Path, help="Onde salvar encaixe das vistas e paleta")
     args = parser.parse_args()
@@ -549,7 +550,10 @@ def main():
     mesh = scene.to_geometry()
     views = prepare_views(args.views_dir, mesh, args.reduce_lighting)
     light, source = mesh, None
-    if 0 < args.faces < len(mesh.faces):
+    if args.quads > 0:
+        print(f"Refazendo a malha em cerca de {args.quads} quadriláteros...", flush=True)
+        light, source = mesh_lod.quad_remesh(mesh, args.quads), mesh
+    elif 0 < args.faces < len(mesh.faces):
         print(f"Reduzindo de {len(mesh.faces)} para {args.faces} faces...", flush=True)
         light, source = mesh_lod.decimate(mesh, args.faces), mesh
     textured, info = bake(light, views, args.size, args.metallic, args.roughness,

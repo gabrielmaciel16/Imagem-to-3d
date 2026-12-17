@@ -49,6 +49,16 @@ def test_thin_parts_keep_the_side_that_faces_the_same_way():
     assert found[0, 2] > 0 and normal[0, 2] > 0.5
 
 
+def test_quad_remesh_gives_a_closed_mesh_near_the_target():
+    """Instant Meshes lays quads along the shape; the GLB stores each quad as two triangles."""
+    assert mesh_lod.quads_ready(), "tools/instant-meshes is missing"
+    mesh = trimesh.creation.capsule(height=1.5, radius=0.4, count=[64, 64])
+    quads = mesh_lod.quad_remesh(mesh, 2000)
+    assert 1500 <= len(quads.faces) / 2 <= 2600, len(quads.faces)
+    assert quads.is_watertight
+    assert abs(quads.volume - mesh.volume) < 0.05 * mesh.volume
+
+
 def frame_of(mesh, face):
     """World direction of +u and +v on one face, solved from its UVs."""
     corners, uv = mesh.vertices[mesh.faces[face]], mesh.visual.uv[mesh.faces[face]]
