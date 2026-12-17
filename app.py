@@ -38,6 +38,7 @@ SF3D_ROOT = ROOT / "stable-fast-3d"
 SF3D_RUNNER = ROOT / "sf3d_runner.py"
 SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
 RIG_RUNNER = ROOT / "rig_blender.py"
+PAINT_RUNNER = ROOT / "paint_runner.py"
 MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
 # (octree resolution, diffusion steps) of the multiview shape model
 DETAIL_LEVELS = {"normal": (256, 30), "high": (320, 40)}
@@ -141,6 +142,35 @@ def rig_job(job_id, source_name, previous):
             job["rigged"] = f"/files/{job_id}/0/mesh-rigged.glb"
     except Exception as exc:
         job = {**previous, "status": "done", "message": f"Rigging falhou: {exc}"}
+    with lock:
+        jobs[job_id] = job
+
+
+def paint_job(job_id, previous):
+    """Optional AI texture, kept beside the default mesh instead of replacing it."""
+    folder = JOBS / job_id / "0"
+    temporary = folder / "mesh-mv-paint-next.glb"
+    temporary.unlink(missing_ok=True)
+    command = [str(MV_PYTHON), str(PAINT_RUNNER), str(folder / "mesh-mv.glb"), str(temporary)]
+    command += [str(folder / f"{view}.png") for view in MODEL_VIEWS if (folder / f"{view}.png").is_file()]
+    try:
+        with gpu_lock:
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=7200,
+                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        success = result.returncode == 0 and temporary.is_file() and temporary.stat().st_size > 0
+        if success:
+            temporary.replace(folder / "mesh-mv-paint.glb")
+        message = ("Textura por IA pronta. Compare com a textura padrão antes de usar." if success
+                   else "Textura por IA falhou: " + (result.stderr or result.stdout)[-900:])
+    except Exception as exc:
+        success, message = False, f"Textura por IA falhou: {exc}"
+    job = {**previous, "status": "done", "message": message}
+    job.pop("view", None)
+    if (folder / "mesh-mv-paint.glb").is_file():
+        job["painted"] = f"/files/{job_id}/0/mesh-mv-paint.glb"
+        if success:
+            job["view"] = job["painted"]
     with lock:
         jobs[job_id] = job
 
@@ -365,6 +395,8 @@ class Handler(BaseHTTPRequestHandler):
                            "preview": f"/files/{job_id}/0/input.png",
                            "references": reference_urls(job_id),
                            **texture_info(folder, "mesh-mv-textured.glb")}
+                    if (folder / "mesh-mv-paint.glb").is_file():
+                        job["painted"] = f"/files/{job_id}/0/mesh-mv-paint.glb"
                     if (folder / "mesh-rigged.glb").is_file():
                         job["rigged"] = f"/files/{job_id}/0/mesh-rigged.glb"
                     with lock:
@@ -379,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200 if job else 404, json.dumps(job or {"error": "Tarefa desconhecida"}).encode())
         if path.startswith("/files/"):
             parts = path.split("/")
-            allowed = {"mesh.glb", "mesh-upright.glb", "mesh-upright-v2.glb", "mesh-mv.glb", "mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb", "mesh-lowvram.glb", "mesh-rigged.glb", "input.png"} | {f"{view}.png" for view in ALL_VIEWS}
+            allowed = {"mesh.glb", "mesh-upright.glb", "mesh-upright-v2.glb", "mesh-mv.glb", "mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb", "mesh-lowvram.glb", "mesh-rigged.glb", "mesh-mv-paint.glb", "input.png"} | {f"{view}.png" for view in ALL_VIEWS}
             if len(parts) != 5 or parts[2] not in jobs or parts[3] != "0" or parts[4] not in allowed:
                 return self.respond(404, b"Arquivo nao encontrado", "text/plain")
             file_path = JOBS / parts[2] / "0" / parts[4]
@@ -407,7 +439,29 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=rig_job, args=(job_id, source, previous), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
+    def paint(self):
+        job_id = self.path.rsplit("/", 1)[-1]
+        if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+            return self.respond(400, b'{"error":"Tarefa invalida"}')
+        folder = JOBS / job_id / "0"
+        if not (folder / "mesh-mv.glb").is_file() or not (folder / "front.png").is_file():
+            return self.respond(404, json.dumps({"error": "A textura por IA precisa de um modelo gerado pelo turnaround."}).encode())
+        if not MV_PYTHON.is_file() or not PAINT_RUNNER.is_file():
+            return self.respond(503, b'{"error":"Texturizador por IA nao instalado"}')
+        with lock:
+            previous = jobs.get(job_id, {})
+            if previous.get("status") == "running":
+                return self.respond(409, b'{"error":"Tarefa em andamento"}')
+            textured = (folder / "mesh-mv-textured.glb").is_file()
+            previous = previous or {"mesh": f"/files/{job_id}/0/{'mesh-mv-textured.glb' if textured else 'mesh-mv.glb'}",
+                                    "textured": textured}
+            jobs[job_id] = {"status": "running", "message": "Gerando textura por IA (alguns minutos; na primeira vez baixa os pesos)..."}
+        threading.Thread(target=paint_job, args=(job_id, previous), daemon=True).start()
+        return self.respond(202, json.dumps({"id": job_id}).encode())
+
     def do_POST(self):
+        if self.path.startswith("/api/paint/"):
+            return self.paint()
         if self.path.startswith("/api/rig/"):
             return self.rig()
         if self.path.startswith("/api/texture/"):

@@ -77,6 +77,48 @@ def test_materials_and_rig_over_http():
             server.shutdown()
 
 
+def test_ai_texture_is_an_extra_that_keeps_the_default_mesh():
+    """The GPU model is replaced by a script that writes the output, or fails on request."""
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp) / "jobs"
+        job_id = "d" * 32
+        folder = app.JOBS / job_id / "0"
+        folder.mkdir(parents=True)
+        fake = Path(temp) / "fake_paint.py"
+        fake.write_text("import sys, shutil, pathlib\n"
+                        "mesh, out, *images = sys.argv[1:]\n"
+                        "if pathlib.Path(mesh).with_name('fail').exists(): sys.exit('boom')\n"
+                        "pathlib.Path(out).write_text(','.join(pathlib.Path(i).stem for i in images))\n",
+                        encoding="utf-8")
+        real_runner, app.PAINT_RUNNER = app.PAINT_RUNNER, fake
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            code, _ = request(f"{base}/api/paint/{job_id}", {})
+            assert code == 404
+            for name in ("mesh-mv.glb", "mesh-mv-textured.glb"):
+                (folder / name).write_bytes(b"glTF")
+            for name in ("right.png", "front.png", "input.png"):
+                Image.new("RGBA", (8, 8)).save(folder / name)
+            code, _ = request(f"{base}/api/paint/{job_id}", {})
+            assert code == 202
+            status = wait(base, job_id)
+            assert status["painted"].endswith("mesh-mv-paint.glb"), status
+            assert status["mesh"].endswith("mesh-mv-textured.glb"), status
+            assert (folder / "mesh-mv-paint.glb").read_text() == "front,right"
+            (folder / "fail").write_text("")
+            request(f"{base}/api/paint/{job_id}", {})
+            status = wait(base, job_id)
+            assert "boom" in status["message"] and status["painted"], status
+            app.jobs.clear()                      # as after restarting the server
+            _, status = request(f"{base}/api/jobs/{job_id}")
+            assert status["painted"].endswith("mesh-mv-paint.glb"), status
+        finally:
+            app.PAINT_RUNNER = real_runner
+            server.shutdown()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, check in list(globals().items()):
