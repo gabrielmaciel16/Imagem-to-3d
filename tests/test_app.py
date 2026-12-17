@@ -4,6 +4,8 @@ Run with: .venv-mv\\Scripts\\python.exe -m tests.test_app
 """
 
 from pathlib import Path
+import base64
+import io
 import json
 import struct
 import tempfile
@@ -102,6 +104,38 @@ def test_light_version_over_http_keeps_the_original_mesh():
             assert light.visual.material.normalTexture is not None
             assert (folder / "mesh-mv.glb").read_bytes() == original
         finally:
+            server.shutdown()
+
+
+def test_typed_part_names_are_saved_as_references():
+    """The GPU model is replaced by a script that fails at once; only the upload matters."""
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp) / "jobs"
+        fake = Path(temp) / "fake_mv.py"
+        fake.write_text("import sys; sys.exit('sem GPU no teste')\n", encoding="utf-8")
+        real_runner, app.MV_RUNNER = app.MV_RUNNER, fake
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        buffer = io.BytesIO()
+        Image.new("RGBA", (16, 16), (9, 9, 9, 254)).save(buffer, "PNG")
+        picture = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        try:
+            for bad in ("Ombreira", [{"name": "  ", "image": picture}], [{"name": "x" * 41, "image": picture}],
+                        [{"name": 5, "image": picture}], [{"name": "Ombreira", "image": "nada"}],
+                        [{"name": "Ombreira", "image": picture}] * 21):
+                code, _ = request(f"{base}/api/generate-mv", {"front": picture, "custom": bad})
+                assert code == 400, str(bad)[:80]
+            code, answer = request(f"{base}/api/generate-mv", {"front": picture, "custom": [
+                {"name": " Ombreira esquerda ", "image": picture}, {"name": "../../Cauda", "image": picture}]})
+            assert code == 202, answer
+            wait(base, answer["id"])
+            folder = app.JOBS / answer["id"] / "0"
+            names = json.loads((folder / "partes.json").read_text(encoding="utf-8"))
+            assert names == {"parte-01.png": "Ombreira esquerda", "parte-02.png": "../../Cauda"}, names
+            assert all((folder / name).is_file() for name in names)
+        finally:
+            app.MV_RUNNER = real_runner
             server.shutdown()
 
 

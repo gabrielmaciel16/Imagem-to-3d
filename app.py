@@ -40,6 +40,7 @@ SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
 RIG_RUNNER = ROOT / "rig_blender.py"
 PAINT_RUNNER = ROOT / "paint_runner.py"
 FACE_BUDGETS = (0, 10_000, 30_000)  # 0 keeps the generated mesh
+MAX_CUSTOM_PARTS = 20  # reference pictures with a typed body part name
 MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
 # (octree resolution, diffusion steps) of the multiview shape model
 DETAIL_LEVELS = {"normal": (256, 30), "high": (320, 40)}
@@ -609,6 +610,9 @@ class Handler(BaseHTTPRequestHandler):
             detail = data.pop("detail", "normal") if isinstance(data, dict) else "normal"
             if detail not in DETAIL_LEVELS:
                 raise ValueError("Nível de detalhe inválido")
+            custom = data.pop("custom", []) if isinstance(data, dict) else []
+            if not isinstance(custom, list) or len(custom) > MAX_CUSTOM_PARTS:
+                raise ValueError(f"Use no máximo {MAX_CUSTOM_PARTS} partes com nome próprio")
             if not isinstance(data, dict) or set(data) - set(ALL_VIEWS) or not data.get("front"):
                 raise ValueError("A vista frontal é obrigatória")
             images = {}
@@ -630,6 +634,21 @@ class Handler(BaseHTTPRequestHandler):
                         images[view] = picture
                     else:
                         images[view] = source.convert("RGBA")
+            parts = []
+            for item in custom:
+                name = item.get("name") if isinstance(item, dict) else None
+                if not isinstance(name, str) or not 0 < len(name.strip()) <= 40:
+                    raise ValueError("Escreva o nome da parte (até 40 caracteres)")
+                encoded = item.get("image")
+                if not isinstance(encoded, str) or not encoded.startswith("data:image/") or "," not in encoded:
+                    raise ValueError(f"Imagem inválida: {name}")
+                raw = base64.b64decode(encoded.split(",", 1)[1], validate=True)
+                if len(raw) > MAX_IMAGE_BYTES:
+                    raise ValueError(f"{name}: imagem grande demais")
+                with Image.open(io.BytesIO(raw)) as source:
+                    if source.format not in {"PNG", "JPEG", "WEBP"} or source.width * source.height > 16_000_000:
+                        raise ValueError(f"Formato ou tamanho inválido: {name}")
+                    parts.append((name.strip(), source.convert("RGBA")))
         except (ValueError, TypeError, binascii.Error, json.JSONDecodeError, OSError) as exc:
             return self.respond(400, json.dumps({"error": str(exc)}).encode())
         job_id = uuid.uuid4().hex
@@ -644,6 +663,12 @@ class Handler(BaseHTTPRequestHandler):
             picture.save(path)
             paths[view] = path
         images["front"].save(folder / "input.png")
+        if parts:  # the typed name never becomes a file name
+            names = {}
+            for number, (name, picture) in enumerate(parts, 1):
+                picture.save(folder / f"parte-{number:02}.png")
+                names[f"parte-{number:02}.png"] = name
+            (folder / "partes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
         with lock:
             jobs[job_id] = {"status": "running", "message": "Gerando forma com frente, costas e lados enviados..."}
         threading.Thread(target=run_multiview_job, args=(job_id, paths, detail), daemon=True).start()
