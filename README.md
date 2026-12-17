@@ -14,15 +14,30 @@ A interface abre em `http://127.0.0.1:7861`. Para uma imagem, use **Gerar modelo
 
 ## Instalar em outro computador
 
-1. Instale Python 3.11, PyTorch CUDA e as dependências do TripoSR em um ambiente virtual. Use `torchmcubes.py` como alternativa à extensão C++ no Windows; as versões originais de `trimesh==4.0.5` e NumPy 2 são incompatíveis, então use `trimesh>=5.2.5`.
-2. Nesse mesmo ambiente, execute `python app.py` nesta pasta.
-3. Abra `http://127.0.0.1:7861`.
+Copie a pasta do aplicativo (sem `.venv*`, `models/` e `jobs/`) ou clone o repositório. O computador precisa de GPU NVIDIA, [Git](https://git-scm.com/download/win) e [uv](https://docs.astral.sh/uv/). Depois rode:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+```
+
+O script baixa os motores, cria os dois ambientes Python com as versões listadas em `requirements-app.txt` e `requirements-mv.txt` e baixa vários GB. O `ImagemTo3D.exe` oferece rodar esse instalador quando o ambiente não existe. Os ambientes Python não podem ser copiados de um computador para outro.
 
 Os pesos do modelo `stabilityai/TripoSR` já foram baixados neste computador. Os pesos multivista (~5 GB) são baixados na primeira geração e guardados em `models/`. O aplicativo não envia suas imagens para o Tripo Studio. Imagens e modelos gerados ficam em `jobs/`.
 
 O modo de uma imagem oferece **Stable Fast 3D** como alternativa. Instale o Visual Studio 2022 com **Desenvolvimento para Desktop com C++**, abra um Developer PowerShell e execute `powershell -ExecutionPolicy Bypass -File .\instalar-sf3d.ps1`. Depois solicite acesso ao modelo [stabilityai/stable-fast-3d](https://huggingface.co/stabilityai/stable-fast-3d), faça login no Hugging Face e escolha o motor na interface. O SF3D já entrega UV, base color, normal map e parâmetros de roughness/metallic em um GLB; o README do projeto informa aproximadamente 6 GB de VRAM por imagem. O suporte oficial para Windows é experimental. Se o compilador ou o acesso ao checkpoint faltar, o aplicativo informa o requisito e o TripoSR continua disponível.
 
-O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplicativo projeta as cores das vistas sobre uma textura UV dentro do GLB. Frente, costas e os dois lados determinam a forma; topo, baixo e ângulos 3/4 também contribuem para a textura. Fotos de cabeça, braço, perna, torso, mãos e pés ficam salvas como referências, sem alinhamento automático à superfície. O resultado ainda não tem rigging nem materiais PBR gerados por IA. As condições da licença do modelo da Tencent devem ser consultadas para o uso pretendido.
+O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplicativo projeta as cores das vistas sobre uma textura UV dentro do GLB. Frente, costas e os dois lados determinam a forma; topo, baixo e ângulos 3/4 também contribuem para a textura. Fotos de cabeça, braço, perna, torso, mãos e pés ficam salvas como referências, sem uso na superfície. "Lado esquerdo" é o lado esquerdo do personagem: na imagem, o rosto aponta para a esquerda.
+
+### Textura, materiais e esqueleto
+
+- **Alinhamento:** cada vista é encaixada na silhueta da malha, com correção de giro e de lado trocado. A página mostra a porcentagem de encaixe.
+- **Emendas:** partes escondidas não recebem cor de vistas que não as enxergam; elas copiam a cor da superfície vista mais próxima.
+- **Materiais por região:** escolha metal, tecido, cabelo etc. para cada cor principal do modelo. A separação é por cor, então peças de mesma cor recebem o mesmo material.
+- **Mapa normal:** opcional e desligado por padrão. É só sombreamento.
+- **Detalhe da forma:** "Alto" usa octree 320 e volta para 256 se faltar memória de vídeo. Não recupera o que o modelo não consegue inferir.
+- **Esqueleto:** o botão usa o Blender instalado (ou `BLENDER_PATH`) para criar ossos e pesos em humanoides em pé. As juntas são estimadas; mãos encostadas no corpo podem deixar pequenas falhas.
+
+As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app` e `-m tests.test_retexture`.
 
 O envio de uma folha única aceita PNG, JPG ou WebP com até 80 MB e 48 megapixels. A imagem original é preservada como `complete-original.*` e uma prévia menor aparece em **Completo**. O programa divide a folha em quadros iguais: três, quatro, cinco, seis, oito ou dez lado a lado; grades 2×2, 3×2, 4×2 ou 5×2; ou quatro empilhados. Confira as prévias e escolha o nome de cada vista; para quadros de largura ou altura diferente, envie as vistas separadamente. Os campos de partes do corpo também podem acompanhar o envio da folha.
 
@@ -34,7 +49,7 @@ O GLB de download é transformado para ficar em pé. O `mesh.glb` original do Tr
 
 O controle de densidade do modo de uma imagem ajusta a amostragem da superfície, não o conhecimento do modelo. A textura projetada copia cores e detalhes visíveis das imagens; regiões ocultas recebem uma aproximação e podem apresentar emendas. Na seção **Atualizar cor e textura**, você pode enviar vistas novas e refazer a textura sem reconstruir a forma. É possível escolher 1024 ou 2048 pixels, ajustar a aparência metálica e a aspereza do material inteiro e reduzir a iluminação já presente nas fotos. Essa última opção usa uma correção aproximada de luminosidade; pode suavizar gradientes que pertencem à cor original, então compare o resultado. As imagens não enviadas continuam como antes. Uma atualização com erro preserva o último GLB texturizado.
 
-O fluxo de geometria, abertura UV e texturização em separado segue conceitos descritos na [documentação pública de texturização do Meshy](https://docs.meshy.ai/en/webapp/guides/3d-model/ai-texturing) e na [API multivista](https://docs.meshy.ai/en/api/v2/multi-image-to-3d). O Meshy descreve modelos próprios capazes de gerar texturas a partir de imagens ou texto e, opcionalmente, mapas de metal, aspereza e normais. Este aplicativo faz projeção de cor das imagens e usa valores uniformes de metal e aspereza; ele não gera esses mapas nem usa o código privado do Meshy. A qualidade não equivale necessariamente à texturização generativa do Meshy ou do Tripo AI.
+O fluxo de geometria, abertura UV e texturização em separado segue conceitos descritos na [documentação pública de texturização do Meshy](https://docs.meshy.ai/en/webapp/guides/3d-model/ai-texturing) e na [API multivista](https://docs.meshy.ai/en/api/v2/multi-image-to-3d). O Meshy descreve modelos próprios capazes de gerar texturas a partir de imagens ou texto e, opcionalmente, mapas de metal, aspereza e normais. Este aplicativo faz projeção de cor das imagens; os mapas de metal e aspereza vêm das escolhas de material por cor, não de um modelo de IA, e nada do código privado do Meshy é usado. A qualidade não equivale necessariamente à texturização generativa do Meshy ou do Tripo AI.
 
 Os levantamentos adicionais de Neural4D e Hyper3D estão em [NEURAL4D_HYPER3D_RESEARCH.md](NEURAL4D_HYPER3D_RESEARCH.md). As páginas públicas ajudam a identificar controles úteis, mas não revelam os modelos nem o código do servidor.
 

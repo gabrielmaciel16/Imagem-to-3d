@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-let renderer, scene, camera, controls, object;
+let renderer, scene, camera, controls, object, resizeObserver;
 
 window.showModel = async (url) => {
   const host = document.querySelector('#viewer');
@@ -10,14 +11,22 @@ window.showModel = async (url) => {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x111722);
     camera = new THREE.PerspectiveCamera(45, host.clientWidth / host.clientHeight, 0.01, 100);
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
     renderer.setSize(host.clientWidth, host.clientHeight);
     host.appendChild(renderer.domElement);
     controls = new OrbitControls(camera, renderer.domElement);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x667799, 2));
-    const light = new THREE.DirectionalLight(0xffffff, 2);
-    light.position.set(3, 5, 4);
-    scene.add(light);
+    // Metallic surfaces are black without something to reflect.
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.5;
+    scene.add(new THREE.HemisphereLight(0xe8efff, 0x34384a, 1.0));
+    const key = new THREE.DirectionalLight(0xfff0db, 2.4); key.position.set(4, 6, 5); scene.add(key);
+    const fill = new THREE.DirectionalLight(0xb7d0ff, 1.0); fill.position.set(-5, 2, 3); scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.8); rim.position.set(-2, 4, -5); scene.add(rim);
+    resizeObserver = new ResizeObserver(() => { const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h) });
+    resizeObserver.observe(host);
     function frame() {
       requestAnimationFrame(frame);
       controls.update();
@@ -25,7 +34,17 @@ window.showModel = async (url) => {
     }
     frame();
   }
-  if (object) scene.remove(object.scene);
+  if (object) {
+    scene.remove(object.scene);
+    object.scene.traverse(node => {
+      if (!node.isMesh) return;
+      node.geometry.dispose();
+      for (const material of [node.material].flat()) {
+        for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
+        material.dispose();
+      }
+    });
+  }
   object = await new GLTFLoader().loadAsync(url);
   scene.add(object.scene);
   const box = new THREE.Box3().setFromObject(object.scene);

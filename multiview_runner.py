@@ -72,15 +72,28 @@ def main():
         "tencent/Hunyuan3D-2mv", subfolder=subfolder, variant="fp16"
     )
     print("Gerando forma 3D...", flush=True)
-    mesh = pipeline(
-        image=images,
-        num_inference_steps=args.steps,
-        octree_resolution=args.resolution,
-        num_chunks=5000,
-        generator=torch.manual_seed(12345),
-        output_type="trimesh",
-    )[0]
-    mesh = clean_mesh(mesh)
+
+    def generate(resolution):
+        return pipeline(
+            image=images,
+            num_inference_steps=args.steps,
+            octree_resolution=resolution,
+            num_chunks=5000,
+            generator=torch.manual_seed(12345),
+            output_type="trimesh",
+        )[0]
+
+    try:
+        mesh = generate(args.resolution)
+    except torch.cuda.OutOfMemoryError:
+        if args.resolution <= 256:
+            raise
+        print("Sem memória de vídeo para o detalhe alto; repetindo em 256", flush=True)
+        torch.cuda.empty_cache()
+        mesh = generate(256)
+    from mesh_tools import repair
+
+    mesh = repair(clean_mesh(mesh))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     mesh.export(args.output)
     print(f"Salvo: {args.output}", flush=True)

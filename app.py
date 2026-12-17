@@ -9,6 +9,8 @@ import binascii
 import io
 import mimetypes
 import os
+import re
+import shutil
 from PIL import Image
 import subprocess
 import sys
@@ -35,6 +37,10 @@ TEXTURE_RUNNER = ROOT / "texture_runner.py"
 SF3D_ROOT = ROOT / "stable-fast-3d"
 SF3D_RUNNER = ROOT / "sf3d_runner.py"
 SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
+RIG_RUNNER = ROOT / "rig_blender.py"
+MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
+# (octree resolution, diffusion steps) of the multiview shape model
+DETAIL_LEVELS = {"normal": (256, 30), "high": (320, 40)}
 jobs = {}
 lock = threading.Lock()
 gpu_lock = threading.Lock()
@@ -96,7 +102,59 @@ def reference_urls(job_id):
             if (folder / f"{view}.png").is_file()}
 
 
-def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0, reduce_lighting=0.0):
+def texture_info(folder, output_name):
+    """View fit and color palette saved next to a textured mesh."""
+    path = (folder / output_name).with_suffix(".json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {"palette": data["palette"], "views": data["views"]}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def find_blender():
+    configured = os.environ.get("BLENDER_PATH") or shutil.which("blender")
+    if configured and Path(configured).is_file():
+        return configured
+    base = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Blender Foundation"
+    found = sorted(base.glob("Blender */blender.exe"),
+                   key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)])
+    return str(found[-1]) if found else None
+
+
+def rig_job(job_id, source_name, previous):
+    folder = JOBS / job_id / "0"
+    temporary = folder / "mesh-rigged-next.glb"
+    temporary.unlink(missing_ok=True)
+    try:
+        result = subprocess.run([find_blender(), "-b", "--factory-startup", "--python-exit-code", "1",
+                                 "-P", str(RIG_RUNNER), "--", str(folder / source_name), str(temporary)],
+                                cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=900)
+        success = result.returncode == 0 and temporary.is_file() and temporary.stat().st_size > 0
+        if success:
+            temporary.replace(folder / "mesh-rigged.glb")
+        message = ("Esqueleto adicionado. Confira as juntas antes de animar." if success
+                   else "Rigging falhou: " + (result.stderr or result.stdout)[-900:])
+        job = {**previous, "status": "done", "message": message}
+        if success:
+            job["rigged"] = f"/files/{job_id}/0/mesh-rigged.glb"
+    except Exception as exc:
+        job = {**previous, "status": "done", "message": f"Rigging falhou: {exc}"}
+    with lock:
+        jobs[job_id] = job
+
+
+def latest_mesh(folder):
+    for name in ("mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb",
+                 "mesh-lowvram.glb", "mesh-mv.glb", "mesh-upright-v2.glb"):
+        if (folder / name).is_file():
+            return name
+    return None
+
+
+def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0,
+                 reduce_lighting=0.0, normal_strength=0.0, materials=None):
     folder = JOBS / job_id / "0"
     output = folder / output_name
     temporary = folder / (output.stem + "-next.glb")
@@ -104,21 +162,32 @@ def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0
     command = [str(MV_PYTHON), str(TEXTURE_RUNNER), "--mesh", str(folder / source_name),
                "--views-dir", str(folder), "--output", str(temporary), "--size", str(texture_size),
                "--metallic", str(metallic), "--roughness", str(roughness),
-               "--reduce-lighting", str(reduce_lighting)]
+               "--reduce-lighting", str(reduce_lighting),
+               "--normal-strength", str(normal_strength),
+               "--info", str(temporary.with_suffix(".json"))]
+    if materials:
+        choices = folder / "materials.json"
+        choices.write_text(json.dumps(materials), encoding="utf-8")
+        command += ["--materials", str(choices)]
     try:
-        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True,
+                                encoding="utf-8", errors="replace",
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         if result.returncode == 0 and temporary.is_file() and temporary.stat().st_size > 0:
             temporary.replace(output)
+            if temporary.with_suffix(".json").is_file():
+                temporary.with_suffix(".json").replace(output.with_suffix(".json"))
+            (folder / "mesh-rigged.glb").unlink(missing_ok=True)  # rigged from the old texture
             return True, ""
         return False, (result.stderr or result.stdout)[-1200:]
     except Exception as exc:
         return False, str(exc)
 
 
-def recolor_job(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0, reduce_lighting=0.0):
+def recolor_job(job_id, source_name, output_name, *options):
     try:
         with gpu_lock:
-            textured, error = texture_mesh(job_id, source_name, output_name, texture_size, metallic, roughness, reduce_lighting)
+            textured, error = texture_mesh(job_id, source_name, output_name, *options)
         folder = JOBS / job_id / "0"
         available = (folder / output_name).is_file()
         with lock:
@@ -129,6 +198,7 @@ def recolor_job(job_id, source_name, output_name, texture_size=2048, metallic=0.
                 "textured": available,
                 "preview": f"/files/{job_id}/0/input.png" if (folder / "input.png").is_file() else None,
                 "references": reference_urls(job_id),
+                **(texture_info(folder, output_name) if available else {}),
             }
     except Exception as exc:
         with lock:
@@ -218,15 +288,17 @@ def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
             jobs[job_id] = {"status": "error", "message": str(exc), "engine": "sf3d"}
 
 
-def run_multiview_job(job_id, views):
+def run_multiview_job(job_id, views, detail="normal"):
     folder = JOBS / job_id / "0"
     command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb")]
     for view in MODEL_VIEWS:
         if view in views:
             command += [f"--{view}", str(views[view])]
     try:
+        resolution, steps = DETAIL_LEVELS[detail]
         with gpu_lock:
-            result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+            result = subprocess.run(command + ["--resolution", str(resolution), "--steps", str(steps)],
+                                    cwd=ROOT, text=True, capture_output=True, errors="replace")
         mesh = folder / "mesh-mv.glb"
         success = result.returncode == 0 and mesh.is_file() and mesh.stat().st_size > 0
         if success:
@@ -241,6 +313,7 @@ def run_multiview_job(job_id, views):
                 "textured": textured,
                 "preview": f"/files/{job_id}/0/input.png",
                 "references": reference_urls(job_id),
+                **(texture_info(folder, "mesh-mv-textured.glb") if textured else {}),
             }
     except Exception as exc:
         with lock:
@@ -290,7 +363,10 @@ class Handler(BaseHTTPRequestHandler):
                            "mesh": f"/files/{job_id}/0/{'mesh-mv-textured.glb' if textured else 'mesh-mv.glb'}",
                            "textured": textured,
                            "preview": f"/files/{job_id}/0/input.png",
-                           "references": reference_urls(job_id)}
+                           "references": reference_urls(job_id),
+                           **texture_info(folder, "mesh-mv-textured.glb")}
+                    if (folder / "mesh-rigged.glb").is_file():
+                        job["rigged"] = f"/files/{job_id}/0/mesh-rigged.glb"
                     with lock:
                         jobs[job_id] = job
                 elif (folder / "mesh.glb").is_file():
@@ -303,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200 if job else 404, json.dumps(job or {"error": "Tarefa desconhecida"}).encode())
         if path.startswith("/files/"):
             parts = path.split("/")
-            allowed = {"mesh.glb", "mesh-upright.glb", "mesh-upright-v2.glb", "mesh-mv.glb", "mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb", "mesh-lowvram.glb", "input.png"} | {f"{view}.png" for view in ALL_VIEWS}
+            allowed = {"mesh.glb", "mesh-upright.glb", "mesh-upright-v2.glb", "mesh-mv.glb", "mesh-mv-textured.glb", "mesh-single-textured.glb", "mesh-sf3d.glb", "mesh-lowvram.glb", "mesh-rigged.glb", "input.png"} | {f"{view}.png" for view in ALL_VIEWS}
             if len(parts) != 5 or parts[2] not in jobs or parts[3] != "0" or parts[4] not in allowed:
                 return self.respond(404, b"Arquivo nao encontrado", "text/plain")
             file_path = JOBS / parts[2] / "0" / parts[4]
@@ -312,7 +388,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, file_path.read_bytes(), mimetypes.guess_type(file_path.name)[0] or "application/octet-stream")
         return self.respond(404, b"Nao encontrado", "text/plain")
 
+    def rig(self):
+        job_id = self.path.rsplit("/", 1)[-1]
+        if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+            return self.respond(400, b'{"error":"Tarefa invalida"}')
+        folder = JOBS / job_id / "0"
+        source = latest_mesh(folder)
+        if not source:
+            return self.respond(404, b'{"error":"Malha nao encontrada"}')
+        if not find_blender() or not RIG_RUNNER.is_file():
+            return self.respond(503, json.dumps({"error": "Instale o Blender (ou defina BLENDER_PATH) para criar o esqueleto."}).encode())
+        with lock:
+            previous = jobs.get(job_id, {})
+            if previous.get("status") == "running":
+                return self.respond(409, b'{"error":"Tarefa em andamento"}')
+            previous = previous or {"mesh": f"/files/{job_id}/0/{source}", "textured": "textured" in source}
+            jobs[job_id] = {"status": "running", "message": "Criando esqueleto e pesos no Blender..."}
+        threading.Thread(target=rig_job, args=(job_id, source, previous), daemon=True).start()
+        return self.respond(202, json.dumps({"id": job_id}).encode())
+
     def do_POST(self):
+        if self.path.startswith("/api/rig/"):
+            return self.rig()
         if self.path.startswith("/api/texture/"):
             job_id = self.path.rsplit("/", 1)[-1]
             if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
@@ -328,7 +425,8 @@ class Handler(BaseHTTPRequestHandler):
                 if size < 0 or size > MAX_MULTIVIEW_BYTES:
                     raise ValueError("Envio grande demais")
                 data = json.loads(self.rfile.read(size)) if size else {}
-                if not isinstance(data, dict) or set(data) - {"resolution", "references", "metallic", "roughness", "reduce_lighting"}:
+                if not isinstance(data, dict) or set(data) - {"resolution", "references", "metallic", "roughness", "reduce_lighting",
+                                                                  "normal_strength", "materials"}:
                     raise ValueError("Opções de textura inválidas")
                 texture_size = data.get("resolution", 2048)
                 if texture_size not in (1024, 2048):
@@ -336,7 +434,14 @@ class Handler(BaseHTTPRequestHandler):
                 metallic = float(data.get("metallic", 0.0))
                 roughness = float(data.get("roughness", 1.0))
                 reduce_lighting = float(data.get("reduce_lighting", 0.0))
-                if not all(0 <= value <= 1 for value in (metallic, roughness, reduce_lighting)):
+                normal_strength = float(data.get("normal_strength", 0.0))
+                materials = data.get("materials", [])
+                if not isinstance(materials, list) or len(materials) > 12 or not all(
+                        isinstance(m, dict) and set(m) == {"color", "material"} and m["material"] in MATERIAL_NAMES
+                        and isinstance(m["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])
+                        for m in materials):
+                    raise ValueError("Materiais inválidos")
+                if not all(0 <= value <= 1 for value in (metallic, roughness, reduce_lighting, normal_strength)):
                     raise ValueError("Metal, aspereza e redução de luz devem estar entre 0 e 1")
                 references = data.get("references", {})
                 if not isinstance(references, dict) or set(references) - set(MODEL_VIEWS + EXTRA_VIEWS):
@@ -363,7 +468,8 @@ class Handler(BaseHTTPRequestHandler):
                 if view == "front":
                     picture.save(folder / "input.png")
             output = "mesh-mv-textured.glb" if source == "mesh-mv.glb" else "mesh-single-textured.glb"
-            threading.Thread(target=recolor_job, args=(job_id, source, output, texture_size, metallic, roughness, reduce_lighting), daemon=True).start()
+            threading.Thread(target=recolor_job, args=(job_id, source, output, texture_size, metallic, roughness, reduce_lighting,
+                                                       normal_strength, materials), daemon=True).start()
             return self.respond(202, json.dumps({"id": job_id}).encode())
         if self.path == "/api/generate-mv":
             return self.generate_multiview()
@@ -439,6 +545,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(415, json.dumps({"error": "Envie JSON"}).encode())
         try:
             data = json.loads(self.rfile.read(size))
+            detail = data.pop("detail", "normal") if isinstance(data, dict) else "normal"
+            if detail not in DETAIL_LEVELS:
+                raise ValueError("Nível de detalhe inválido")
             if not isinstance(data, dict) or set(data) - set(ALL_VIEWS) or not data.get("front"):
                 raise ValueError("A vista frontal é obrigatória")
             images = {}
@@ -476,12 +585,13 @@ class Handler(BaseHTTPRequestHandler):
         images["front"].save(folder / "input.png")
         with lock:
             jobs[job_id] = {"status": "running", "message": "Gerando forma com frente, costas e lados enviados..."}
-        threading.Thread(target=run_multiview_job, args=(job_id, paths), daemon=True).start()
+        threading.Thread(target=run_multiview_job, args=(job_id, paths, detail), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
 
 if __name__ == "__main__":
     JOBS.mkdir(exist_ok=True)
-    server = ThreadingHTTPServer(("127.0.0.1", 7861), Handler)
-    print("Abra http://127.0.0.1:7861 no navegador")
+    port = int(os.environ.get("IMAGE3D_PORT", "7861"))
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"Abra http://127.0.0.1:{port} no navegador")
     server.serve_forever()

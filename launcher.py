@@ -13,9 +13,14 @@ def main():
     root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     python = root / ".venv" / "Scripts" / "python.exe"
     if not python.is_file():
-        print("Python nao encontrado. Instale as dependencias descritas em README.md.")
-        input("Pressione Enter para fechar...")
-        return 1
+        installer = root / "instalar.ps1"
+        print("O ambiente Python ainda nao foi instalado neste computador.")
+        if installer.is_file() and input("Instalar agora? Baixa varios GB. [s/N] ").strip().lower() == "s":
+            subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(installer)], cwd=root)
+        if not python.is_file():
+            print("Veja README.md, secao 'Instalar em outro computador'.")
+            input("Pressione Enter para fechar...")
+            return 1
     try:
         with socket.create_connection(("127.0.0.1", 7861), timeout=0.4):
             pass

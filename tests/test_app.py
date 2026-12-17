@@ -1,0 +1,90 @@
+"""Material, mesh repair and rigging features through the local HTTP API.
+
+Run with: .venv-mv\\Scripts\\python.exe -m tests.test_app
+"""
+
+from pathlib import Path
+import json
+import struct
+import tempfile
+import threading
+import time
+
+from PIL import Image
+import trimesh
+
+import app
+import mesh_tools
+import texture_runner
+from tests.test_retexture import request
+
+
+def wait(base, job_id):
+    for _ in range(180):
+        _, status = request(f"{base}/api/jobs/{job_id}")
+        if status["status"] != "running":
+            return status
+        time.sleep(1)
+    raise AssertionError("tarefa não terminou")
+
+
+def test_material_names_match_the_texturizer():
+    assert set(app.MATERIAL_NAMES) == set(texture_runner.MATERIALS)
+
+
+def test_holes_are_closed():
+    mesh = trimesh.creation.icosphere(subdivisions=3)
+    mesh.update_faces([i > 5 for i in range(len(mesh.faces))])
+    assert not mesh.is_watertight
+    assert mesh_tools.repair(mesh).is_watertight
+
+
+def test_materials_and_rig_over_http():
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp)
+        job_id = "b" * 32
+        folder = app.JOBS / job_id / "0"
+        folder.mkdir(parents=True)
+        trimesh.creation.capsule(height=2, radius=0.3).export(folder / "mesh-mv.glb")
+        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "front.png")
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            for bad in ({"materials": [{"color": "red", "material": "metal"}]},
+                        {"materials": [{"color": "#ff0000", "material": "gold"}]},
+                        {"materials": "metal"}, {"normal_strength": 3}):
+                code, _ = request(f"{base}/api/texture/{job_id}", bad)
+                assert code == 400, bad
+            code, _ = request(f"{base}/api/texture/{job_id}", {
+                "resolution": 1024, "normal_strength": 0.3,
+                "materials": [{"color": "#dc1414", "material": "metal"}]})
+            assert code == 202
+            status = wait(base, job_id)
+            assert status["textured"] and status["palette"], status
+            assert status["views"][0]["name"] == "front"
+            code, _ = request(f"{base}/api/rig/{'c' * 32}", {})
+            assert code == 404
+            if app.find_blender():
+                code, _ = request(f"{base}/api/rig/{job_id}", {})
+                assert code == 202
+                status = wait(base, job_id)
+                assert status["rigged"].endswith("mesh-rigged.glb"), status
+                data = (folder / "mesh-rigged.glb").read_bytes()
+                gltf = json.loads(data[20:20 + struct.unpack("<I", data[12:16])[0]])
+                assert gltf["skins"][0]["joints"] and gltf["images"], "esqueleto e textura"
+        finally:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, check in list(globals().items()):
+        if name.startswith("test_"):
+            try:
+                check()
+                print("PASS", name)
+            except Exception as exc:
+                failed += 1
+                print("FAIL", name, type(exc).__name__, str(exc)[:300])
+    raise SystemExit(failed)
