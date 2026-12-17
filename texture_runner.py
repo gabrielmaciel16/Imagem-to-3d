@@ -17,6 +17,8 @@ from scipy.spatial import cKDTree
 import trimesh
 import xatlas
 
+import mesh_lod
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "multiview-engine"))
 
@@ -394,7 +396,9 @@ def unwrap(vertices, faces, size):
     return atlas[0]
 
 
-def bake(mesh, views, size, metallic=0.0, roughness=1.0, normal_strength=0.0, materials=None):
+def bake(mesh, views, size, metallic=0.0, roughness=1.0, normal_strength=0.0, materials=None,
+         source=None):
+    """Texture `mesh`. With `source`, it is a light copy: color and relief come from `source`."""
     vertices = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.uint32)
     vertex_normals = np.asarray(mesh.vertex_normals, dtype=np.float32)
@@ -428,6 +432,11 @@ def bake(mesh, views, size, metallic=0.0, roughness=1.0, normal_strength=0.0, ma
     normals = np.einsum("ij,ijk->ik", weights, atlas_normals[tri])
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
 
+    if source is not None:
+        print(f"Lendo o detalhe da malha original ({len(source.faces)} faces)...", flush=True)
+        low_normals = normals
+        positions, normals = mesh_lod.closest_surface(source, positions, low_normals)
+
     colors, seen, report = blend_views(views, positions, normals)
     colors = fill_unseen(positions, colors, seen)
     texels = np.rint(to_srgb(colors) * 255).astype(np.uint8)
@@ -438,15 +447,31 @@ def bake(mesh, views, size, metallic=0.0, roughness=1.0, normal_strength=0.0, ma
 
     options = {"baseColorTexture": Image.fromarray(output, mode="RGB"),
                "metallicFactor": metallic, "roughnessFactor": roughness, "doubleSided": True}
-    if normal_strength > 0:
-        options["normalTexture"] = Image.fromarray(normal_map(output, covered, normal_strength * 4), mode="RGB")
+    relief = normal_map(output, covered, normal_strength * 4) if normal_strength > 0 else None
+    if source is not None:
+        tangents, bitangents = mesh_lod.tangent_frame(atlas_vertices, atlas_faces, uv, atlas_normals)
+        basis = [np.einsum("ij,ijk->ik", weights, values[tri])
+                 for values in (tangents, bitangents, atlas_normals)]
+        local = np.stack([np.einsum("ij,ij->i", normals, axis / np.maximum(
+            np.linalg.norm(axis, axis=1, keepdims=True), 1e-8)) for axis in basis], axis=1)
+        if relief is not None:  # add the guessed color relief on top of the real one
+            detail = relief[ys, xs].astype(np.float32) / 127.5 - 1
+            local[:, :2] += detail[:, :2]
+            local[:, 2] *= detail[:, 2]
+        local /= np.maximum(np.linalg.norm(local, axis=1, keepdims=True), 1e-8)
+        relief = np.full((size, size, 3), (128, 128, 255), dtype=np.uint8)
+        relief[ys, xs] = np.clip(np.rint((local * 0.5 + 0.5) * 255), 0, 255).astype(np.uint8)
+        relief = fill_gutter(relief, covered)
+    if relief is not None:
+        options["normalTexture"] = Image.fromarray(relief, mode="RGB")
     if materials:
         options["metallicRoughnessTexture"] = Image.fromarray(material_map(output, materials), mode="RGB")
         options["metallicFactor"] = options["roughnessFactor"] = 1.0
     visual = trimesh.visual.TextureVisuals(uv=uv, material=trimesh.visual.material.PBRMaterial(**options))
     textured = trimesh.Trimesh(vertices=atlas_vertices, faces=atlas_faces, visual=visual, process=False)
     textured.vertex_normals = atlas_normals
-    info = {"views": report, "coverage": round(float(seen.mean()), 3), "palette": palette(texels)}
+    info = {"views": report, "coverage": round(float(seen.mean()), 3), "palette": palette(texels),
+            "faces": len(atlas_faces)}
     return textured, info
 
 
@@ -460,6 +485,7 @@ def main():
     parser.add_argument("--roughness", type=float, default=1.0)
     parser.add_argument("--reduce-lighting", type=float, default=0.0)
     parser.add_argument("--normal-strength", type=float, default=0.0)
+    parser.add_argument("--faces", type=int, default=0, help="triângulos da versão leve (0 = original)")
     parser.add_argument("--materials", type=Path, help="JSON: [{color, material}]")
     parser.add_argument("--info", type=Path, help="Onde salvar encaixe das vistas e paleta")
     args = parser.parse_args()
@@ -470,8 +496,12 @@ def main():
     scene = trimesh.load(args.mesh, force="scene")
     mesh = scene.to_geometry()
     views = prepare_views(args.views_dir, mesh, args.reduce_lighting)
-    textured, info = bake(mesh, views, args.size, args.metallic, args.roughness,
-                          args.normal_strength, materials)
+    light, source = mesh, None
+    if 0 < args.faces < len(mesh.faces):
+        print(f"Reduzindo de {len(mesh.faces)} para {args.faces} faces...", flush=True)
+        light, source = mesh_lod.decimate(mesh, args.faces), mesh
+    textured, info = bake(light, views, args.size, args.metallic, args.roughness,
+                          args.normal_strength, materials, source)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     textured.export(args.output)
     if args.info:

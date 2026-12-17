@@ -39,6 +39,7 @@ SF3D_RUNNER = ROOT / "sf3d_runner.py"
 SF3D_PYTHON = ROOT / ".venv-mv" / "Scripts" / "python.exe"
 RIG_RUNNER = ROOT / "rig_blender.py"
 PAINT_RUNNER = ROOT / "paint_runner.py"
+FACE_BUDGETS = (0, 10_000, 30_000)  # 0 keeps the generated mesh
 MATERIAL_NAMES = ("metal", "painted", "plastic", "fabric", "hair", "skin", "matte")
 # (octree resolution, diffusion steps) of the multiview shape model
 DETAIL_LEVELS = {"normal": (256, 30), "high": (320, 40)}
@@ -108,7 +109,7 @@ def texture_info(folder, output_name):
     path = (folder / output_name).with_suffix(".json")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {"palette": data["palette"], "views": data["views"]}
+        return {"palette": data["palette"], "views": data["views"], "faces": data.get("faces")}
     except (OSError, ValueError, KeyError):
         return {}
 
@@ -184,7 +185,7 @@ def latest_mesh(folder):
 
 
 def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0.0, roughness=1.0,
-                 reduce_lighting=0.0, normal_strength=0.0, materials=None):
+                 reduce_lighting=0.0, normal_strength=0.0, materials=None, faces=0):
     folder = JOBS / job_id / "0"
     output = folder / output_name
     temporary = folder / (output.stem + "-next.glb")
@@ -194,6 +195,7 @@ def texture_mesh(job_id, source_name, output_name, texture_size=2048, metallic=0
                "--metallic", str(metallic), "--roughness", str(roughness),
                "--reduce-lighting", str(reduce_lighting),
                "--normal-strength", str(normal_strength),
+               "--faces", str(faces),
                "--info", str(temporary.with_suffix(".json"))]
     if materials:
         choices = folder / "materials.json"
@@ -220,15 +222,17 @@ def recolor_job(job_id, source_name, output_name, *options):
             textured, error = texture_mesh(job_id, source_name, output_name, *options)
         folder = JOBS / job_id / "0"
         available = (folder / output_name).is_file()
+        info = texture_info(folder, output_name) if available else {}
+        count = f" ({info['faces']:,} triângulos)".replace(",", ".") if info.get("faces") else ""
         with lock:
             jobs[job_id] = {
                 "status": "done",
-                "message": "Modelo com textura pronto" if textured else (f"Nova textura falhou; textura anterior preservada: {error}" if available else f"Textura falhou: {error}"),
+                "message": "Modelo com textura pronto" + count if textured else (f"Nova textura falhou; textura anterior preservada: {error}" if available else f"Textura falhou: {error}"),
                 "mesh": f"/files/{job_id}/0/{output_name if available else source_name}",
                 "textured": available,
                 "preview": f"/files/{job_id}/0/input.png" if (folder / "input.png").is_file() else None,
                 "references": reference_urls(job_id),
-                **(texture_info(folder, output_name) if available else {}),
+                **info,
             }
     except Exception as exc:
         with lock:
@@ -480,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Envio grande demais")
                 data = json.loads(self.rfile.read(size)) if size else {}
                 if not isinstance(data, dict) or set(data) - {"resolution", "references", "metallic", "roughness", "reduce_lighting",
-                                                                  "normal_strength", "materials"}:
+                                                                  "normal_strength", "materials", "faces"}:
                     raise ValueError("Opções de textura inválidas")
                 texture_size = data.get("resolution", 2048)
                 if texture_size not in (1024, 2048):
@@ -490,6 +494,9 @@ class Handler(BaseHTTPRequestHandler):
                 reduce_lighting = float(data.get("reduce_lighting", 0.0))
                 normal_strength = float(data.get("normal_strength", 0.0))
                 materials = data.get("materials", [])
+                faces = data.get("faces", 0)
+                if type(faces) is not int or faces not in FACE_BUDGETS:
+                    raise ValueError("Tamanho de malha inválido")
                 if not isinstance(materials, list) or len(materials) > 12 or not all(
                         isinstance(m, dict) and set(m) == {"color", "material"} and m["material"] in MATERIAL_NAMES
                         and isinstance(m["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", m["color"])
@@ -523,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
                     picture.save(folder / "input.png")
             output = "mesh-mv-textured.glb" if source == "mesh-mv.glb" else "mesh-single-textured.glb"
             threading.Thread(target=recolor_job, args=(job_id, source, output, texture_size, metallic, roughness, reduce_lighting,
-                                                       normal_strength, materials), daemon=True).start()
+                                                       normal_strength, materials, faces), daemon=True).start()
             return self.respond(202, json.dumps({"id": job_id}).encode())
         if self.path == "/api/generate-mv":
             return self.generate_multiview()

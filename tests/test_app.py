@@ -77,6 +77,34 @@ def test_materials_and_rig_over_http():
             server.shutdown()
 
 
+def test_light_version_over_http_keeps_the_original_mesh():
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp)
+        job_id = "e" * 32
+        folder = app.JOBS / job_id / "0"
+        folder.mkdir(parents=True)
+        trimesh.creation.icosphere(subdivisions=6).export(folder / "mesh-mv.glb")  # 81920 faces
+        original = (folder / "mesh-mv.glb").read_bytes()
+        Image.new("RGBA", (128, 128), (220, 20, 20, 254)).save(folder / "front.png")
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            for bad in (5, "10000", True):
+                code, _ = request(f"{base}/api/texture/{job_id}", {"faces": bad})
+                assert code == 400, bad
+            code, _ = request(f"{base}/api/texture/{job_id}", {"resolution": 1024, "faces": 10000})
+            assert code == 202
+            status = wait(base, job_id)
+            assert status["textured"] and status["faces"] <= 10000, status
+            light = trimesh.load(folder / "mesh-mv-textured.glb", force="mesh")
+            assert len(light.faces) == status["faces"]
+            assert light.visual.material.normalTexture is not None
+            assert (folder / "mesh-mv.glb").read_bytes() == original
+        finally:
+            server.shutdown()
+
+
 def test_ai_texture_is_an_extra_that_keeps_the_default_mesh():
     """The GPU model is replaced by a script that writes the output, or fails on request."""
     with tempfile.TemporaryDirectory() as temp:

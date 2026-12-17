@@ -34,12 +34,13 @@ O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplic
 - **Emendas:** partes escondidas não recebem cor de vistas que não as enxergam; elas copiam a cor da superfície vista mais próxima.
 - **Materiais por região:** escolha metal, tecido, cabelo etc. para cada cor principal do modelo. A separação é por cor, então peças de mesma cor recebem o mesmo material.
 - **Mapa normal:** opcional e desligado por padrão. É só sombreamento.
+- **Tamanho da malha:** em "Atualizar cor e textura", escolha Máximo (malha original), Web (30 mil triângulos) ou Jogo (10 mil). Nas versões menores a cor e o mapa normal são lidos da malha original, que não é alterada. No personagem testado (183 mil triângulos) as três ficaram quase iguais à distância; de perto, a de 10 mil mostra o contorno um pouco facetado no cabelo. Aplicar a textura leva cerca de 2 a 3 minutos. A redução não cria anéis de arestas para animação.
 - **Detalhe da forma:** "Alto" usa octree 320 e volta para 256 se faltar memória de vídeo. Não recupera o que o modelo não consegue inferir.
 - **Esqueleto:** o botão usa o Blender instalado (ou `BLENDER_PATH`) para criar ossos e pesos em humanoides em pé. As juntas são estimadas; mãos encostadas no corpo podem deixar pequenas falhas.
 
 - **Textura por IA (experimental):** o botão "Gerar textura por IA" usa o Hunyuan3D-Paint em modelos do turnaround. Testado numa RTX 3060 Ti de 8 GB: cerca de 3 minutos e pico de 4,6 GB, com a malha reduzida para 60 mil faces. Na primeira vez baixa cerca de 9,5 GB para `models/tencent/Hunyuan3D-2`. Sai como um GLB separado; a textura padrão não muda. No personagem testado as emendas ficaram mais limpas, mas a IA perdeu detalhes e trocou o rosto mecânico por um humano. O rasterizador em `paint_compat/` substitui o módulo C++ do motor, então não é preciso compilar nada.
 
-As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
+As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_lod`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
 
 O envio de uma folha única aceita PNG, JPG ou WebP com até 80 MB e 48 megapixels. A imagem original é preservada como `complete-original.*` e uma prévia menor aparece em **Completo**. O programa divide a folha em quadros iguais: três, quatro, cinco, seis, oito ou dez lado a lado; grades 2×2, 3×2, 4×2 ou 5×2; ou quatro empilhados. Confira as prévias e escolha o nome de cada vista; para quadros de largura ou altura diferente, envie as vistas separadamente. Os campos de partes do corpo também podem acompanhar o envio da folha.
 
