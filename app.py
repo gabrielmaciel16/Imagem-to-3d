@@ -2,7 +2,7 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import json
 import base64
 import binascii
@@ -18,6 +18,7 @@ import threading
 import uuid
 
 import app_version
+import shape21
 
 
 ROOT = Path(__file__).resolve().parent
@@ -52,6 +53,10 @@ lock = threading.Lock()
 gpu_lock = threading.Lock()
 LOW_MEMORY_ENGINES = {"hunyuan21": ROOT / "hunyuan21-lowvram/venv/Scripts/python.exe",
                       "trellis2": ROOT / "trellis2-lowvram/venv/Scripts/python.exe"}
+
+
+def shape21_ready():
+    return shape21.ready()
 
 
 def low_memory_ready(engine):
@@ -185,6 +190,14 @@ def latest_mesh(folder):
                  "mesh-lowvram.glb", "mesh-mv.glb", "mesh-upright-v2.glb"):
         if (folder / name).is_file():
             return name
+    return None
+
+
+def shape_mesh(folder):
+    """The most detailed geometry of a job, textured or not."""
+    for name in ("mesh-mv.glb", "mesh-upright-v2.glb", "mesh-sf3d.glb", "mesh-lowvram.glb"):
+        if (folder / name).is_file():
+            return folder / name
     return None
 
 
@@ -326,9 +339,9 @@ def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
             jobs[job_id] = {"status": "error", "message": str(exc), "engine": "sf3d"}
 
 
-def run_multiview_job(job_id, views, detail="normal"):
+def run_multiview_job(job_id, views, detail="normal", shape="mv"):
     folder = JOBS / job_id / "0"
-    command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb")]
+    command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb"), "--shape", shape]
     for view in MODEL_VIEWS:
         if view in views:
             command += [f"--{view}", str(views[view])]
@@ -378,6 +391,10 @@ class Handler(BaseHTTPRequestHandler):
                 busy = any(job.get("status") == "running" for job in jobs.values())
             answer = {"app": "image3d", "version": VERSION, "pid": os.getpid(), "busy": busy}
             return self.respond(200, json.dumps(answer).encode())
+        if path == "/api/engines":
+            return self.respond(200, json.dumps({"shape21": shape21_ready()}).encode())
+        if path.startswith("/api/stl/"):
+            return self.stl(path.rsplit("/", 1)[-1])
         if path.startswith("/vendor/"):
             relative = path.removeprefix("/vendor/")
             candidate = (THREE / relative).resolve()
@@ -432,6 +449,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404, b"Arquivo nao encontrado", "text/plain")
             return self.respond(200, file_path.read_bytes(), mimetypes.guess_type(file_path.name)[0] or "application/octet-stream")
         return self.respond(404, b"Nao encontrado", "text/plain")
+
+    def stl(self, job_id):
+        if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+            return self.respond(400, b'{"error":"Tarefa invalida"}')
+        try:
+            height = float(parse_qs(urlparse(self.path).query).get("height", [""])[0])
+            if not 10 <= height <= 1000:
+                raise ValueError()
+        except ValueError:
+            return self.respond(400, b'{"error":"Altura deve ficar entre 10 e 1000 mm"}')
+        source = shape_mesh(JOBS / job_id / "0")
+        if source is None:
+            return self.respond(404, b'{"error":"Malha nao encontrada"}')
+        import stl_export
+
+        body = stl_export.stl_bytes(source, height)
+        self.send_response(200)
+        self.send_header("Content-Type", "model/stl")
+        self.send_header("Content-Disposition", f'attachment; filename="modelo-{height:g}mm.stl"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def rig(self):
         job_id = self.path.rsplit("/", 1)[-1]
@@ -618,6 +657,9 @@ class Handler(BaseHTTPRequestHandler):
             detail = data.pop("detail", "normal") if isinstance(data, dict) else "normal"
             if detail not in DETAIL_LEVELS:
                 raise ValueError("Nível de detalhe inválido")
+            shape = data.pop("shape", "mv") if isinstance(data, dict) else "mv"
+            if shape not in ("mv", "21"):
+                raise ValueError("Motor de forma inválido")
             custom = data.pop("custom", []) if isinstance(data, dict) else []
             if not isinstance(custom, list) or len(custom) > MAX_CUSTOM_PARTS:
                 raise ValueError(f"Use no máximo {MAX_CUSTOM_PARTS} partes com nome próprio")
@@ -659,6 +701,8 @@ class Handler(BaseHTTPRequestHandler):
                     parts.append((name.strip(), source.convert("RGBA")))
         except (ValueError, TypeError, binascii.Error, json.JSONDecodeError, OSError) as exc:
             return self.respond(400, json.dumps({"error": str(exc)}).encode())
+        if shape == "21" and not shape21_ready():
+            return self.respond(503, json.dumps({"error": "Hunyuan 2.1 não está instalado neste computador"}).encode())
         job_id = uuid.uuid4().hex
         folder = JOBS / job_id / "0"
         folder.mkdir(parents=True, exist_ok=False)
@@ -679,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
             (folder / "partes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
         with lock:
             jobs[job_id] = {"status": "running", "message": "Gerando forma com frente, costas e lados enviados..."}
-        threading.Thread(target=run_multiview_job, args=(job_id, paths, detail), daemon=True).start()
+        threading.Thread(target=run_multiview_job, args=(job_id, paths, detail, shape), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
 

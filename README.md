@@ -28,6 +28,12 @@ O modo de uma imagem oferece **Stable Fast 3D** como alternativa. Instale o Visu
 
 O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplicativo projeta as cores das vistas sobre uma textura UV dentro do GLB. Frente, costas e os dois lados determinam a forma; topo, baixo e ângulos 3/4 também contribuem para a textura. Fotos de cabeça, braço, perna, torso, mãos e pés ficam salvas como referências, sem uso na superfície. Na folha, o cartão "+" depois do último recorte adiciona outro ponto de vista, escolhido na folha inteira. A opção "Outra (escrever)" aceita qualquer nome de parte; a imagem é salva como `parte-NN.png`, com o nome em `partes.json`. "Lado esquerdo" é o lado esquerdo do personagem: na imagem, o rosto aponta para a esquerda.
 
+### Hunyuan 2.1 (uma imagem, só a forma)
+
+Testado numa RTX 3060 Ti de 8 GB com os pesos de 7,4 GB em `models/hunyuan21-int8`: cerca de 2 min e meio por modelo, com pico de 1 GB alocado pelo PyTorch. Sai sem textura. Na única imagem testada a forma ficou próxima da do modelo de várias vistas, com mais detalhe no rosto e no peito, mas com alguns fragmentos soltos.
+
+No turnaround, "Motor da forma" permite usar o Hunyuan 2.1 para a forma e continuar com a cor de todas as vistas. É o padrão quando o 2.1 está instalado; o 2mv continua disponível e é o único que usa costas e lados para a forma.
+
 ### Textura, materiais e esqueleto
 
 - **Alinhamento:** cada vista é encaixada na silhueta da malha, com correção de giro e de lado trocado. A página mostra a porcentagem de encaixe.
@@ -35,6 +41,8 @@ O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplic
 - **Materiais por região:** escolha metal, tecido, cabelo etc. para cada cor principal do modelo. A separação é por cor, então peças de mesma cor recebem o mesmo material.
 - **Mapa normal:** opcional e desligado por padrão. É só sombreamento.
 - **Tamanho da malha:** em "Atualizar cor e textura", escolha Máximo (malha original), Web (30 mil triângulos) ou Jogo (10 mil). Nas versões menores a cor e o mapa normal são lidos da malha original, que não é alterada. No personagem testado (183 mil triângulos) as três ficaram quase iguais à distância; de perto, a de 10 mil mostra o contorno um pouco facetado no cabelo. Aplicar a textura leva cerca de 2 a 3 minutos. A redução não cria anéis de arestas para animação.
+- **STL para impressão 3D:** escolha a altura (10 a 1000 mm) e clique em "Baixar STL". Sai só a forma, centralizada, apoiada no plano e com Z para cima. Confira no fatiador a espessura de partes finas.
+- **Visualizador:** intensidade e direção da luz, cor do fundo e giro automático. Para mudar o código, edite `viewer-src.js` e recompile: `node_modules\.bin\esbuild viewer-src.js --bundle --minify --format=iife --outfile=viewer.js`.
 - **Detalhe da forma:** "Alto" usa octree 320 e volta para 256 se faltar memória de vídeo. Não recupera o que o modelo não consegue inferir.
 - **Esqueleto:** o botão usa o Blender instalado (ou `BLENDER_PATH`) para criar ossos e pesos em humanoides em pé. As juntas são estimadas; mãos encostadas no corpo podem deixar pequenas falhas.
 

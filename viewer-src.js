@@ -3,7 +3,18 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-let renderer, scene, camera, controls, object, resizeObserver;
+let renderer, scene, camera, controls, object, resizeObserver, lamps;
+const view = { exposure: 1.05, angle: 0, background: '#111722', spin: false };
+
+// Light, background and turning chosen on the page; kept even before the first model.
+window.viewerSettings = (changes) => {
+  Object.assign(view, changes);
+  if (!renderer) return;
+  renderer.toneMappingExposure = view.exposure;
+  scene.background.set(view.background);
+  lamps.rotation.y = THREE.MathUtils.degToRad(view.angle);
+  controls.autoRotate = view.spin;
+};
 
 window.showModel = async (url) => {
   const host = document.querySelector('#viewer');
@@ -22,9 +33,11 @@ window.showModel = async (url) => {
     scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.5;
     scene.add(new THREE.HemisphereLight(0xe8efff, 0x34384a, 1.0));
-    const key = new THREE.DirectionalLight(0xfff0db, 2.4); key.position.set(4, 6, 5); scene.add(key);
-    const fill = new THREE.DirectionalLight(0xb7d0ff, 1.0); fill.position.set(-5, 2, 3); scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffffff, 1.8); rim.position.set(-2, 4, -5); scene.add(rim);
+    lamps = new THREE.Group();
+    scene.add(lamps);
+    const key = new THREE.DirectionalLight(0xfff0db, 2.4); key.position.set(4, 6, 5); lamps.add(key);
+    const fill = new THREE.DirectionalLight(0xb7d0ff, 1.0); fill.position.set(-5, 2, 3); lamps.add(fill);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.8); rim.position.set(-2, 4, -5); lamps.add(rim);
     resizeObserver = new ResizeObserver(() => { const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h) });
     resizeObserver.observe(host);
     function frame() {
@@ -33,6 +46,7 @@ window.showModel = async (url) => {
       renderer.render(scene, camera);
     }
     frame();
+    window.viewerSettings({});
   }
   if (object) {
     scene.remove(object.scene);

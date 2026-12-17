@@ -25,22 +25,10 @@ def clean_mesh(mesh):
     return kept[0] if len(kept) == 1 else trimesh.util.concatenate(kept)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    for view in ("front", "back", "left", "right"):
-        parser.add_argument(f"--{view}", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--steps", type=int, default=30)
-    parser.add_argument("--resolution", type=int, default=256)
-    args = parser.parse_args()
-    if args.front is None:
-        parser.error("A vista frontal é obrigatória")
-
+def multiview_shape(args, images):
     from huggingface_hub import snapshot_download
     import torch
     from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
-    from hy3dgen.rembg import BackgroundRemover
-    from cutout import has_cutout
 
     model_root = ROOT / "models"
     model_folder = model_root / "tencent" / "Hunyuan3D-2mv"
@@ -53,20 +41,6 @@ def main():
             local_dir=model_folder,
         )
     os.environ["HY3DGEN_MODELS"] = str(model_root)
-
-    background_remover = None
-    images = {}
-    for view in ("front", "back", "left", "right"):
-        path = getattr(args, view)
-        if path is None:
-            continue
-        with Image.open(path) as source:
-            picture = source.convert("RGBA")
-        if not has_cutout(picture):
-            if background_remover is None:
-                background_remover = BackgroundRemover()
-            picture = background_remover(picture.convert("RGB"))
-        images[view] = picture
 
     print("Carregando Hunyuan3D-2mv...", flush=True)
     pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
@@ -85,13 +59,51 @@ def main():
         )[0]
 
     try:
-        mesh = generate(args.resolution)
+        return generate(args.resolution)
     except torch.cuda.OutOfMemoryError:
         if args.resolution <= 256:
             raise
         print("Sem memória de vídeo para o detalhe alto; repetindo em 256", flush=True)
         torch.cuda.empty_cache()
-        mesh = generate(256)
+        return generate(256)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for view in ("front", "back", "left", "right"):
+        parser.add_argument(f"--{view}", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--shape", choices=("mv", "21"), default="mv")
+    parser.add_argument("--steps", type=int, default=30)
+    parser.add_argument("--resolution", type=int, default=256)
+    args = parser.parse_args()
+    if args.front is None:
+        parser.error("A vista frontal é obrigatória")
+
+    from hy3dgen.rembg import BackgroundRemover
+    from cutout import has_cutout
+
+    background_remover = None
+    images = {}
+    for view in ("front",) if args.shape == "21" else ("front", "back", "left", "right"):
+        path = getattr(args, view)
+        if path is None:
+            continue
+        with Image.open(path) as source:
+            picture = source.convert("RGBA")
+        if not has_cutout(picture):
+            if background_remover is None:
+                background_remover = BackgroundRemover()
+            picture = background_remover(picture.convert("RGB"))
+        images[view] = picture
+
+    if args.shape == "21":
+        import shape21
+
+        print("Gerando forma com Hunyuan 2.1 (usa a vista frontal)...", flush=True)
+        mesh = shape21.generate(images["front"])
+    else:
+        mesh = multiview_shape(args, images)
     from mesh_tools import repair
 
     mesh = repair(clean_mesh(mesh))

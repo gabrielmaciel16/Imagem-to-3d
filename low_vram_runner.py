@@ -99,6 +99,8 @@ def main():
     args = parser.parse_args()
     os.environ.setdefault("ATTN_BACKEND", "xformers")
     os.environ.setdefault("TORCHDYNAMO_DISABLE", "1")
+    # The download cache is local to the project; the login stays in the usual place.
+    os.environ.setdefault("HF_TOKEN_PATH", str(Path.home() / ".cache/huggingface/token"))
     os.environ.setdefault("HF_HOME", str(ROOT / "models/hf-lowvram"))
     import torch
     if not torch.cuda.is_available():

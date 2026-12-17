@@ -12,6 +12,7 @@ import struct
 import tempfile
 import threading
 import time
+from urllib.request import urlopen
 
 from PIL import Image
 import trimesh
@@ -164,6 +165,69 @@ def test_server_reports_its_version_and_whether_it_is_busy():
     finally:
         app.jobs.clear()
         server.shutdown()
+
+
+def test_stl_export_is_closed_and_stands_at_the_chosen_height():
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp)
+        job_id = "9" * 32
+        folder = app.JOBS / job_id / "0"
+        folder.mkdir(parents=True)
+        box = trimesh.creation.box((1, 2, 0.5))          # Y is up in the GLB
+        box.apply_translation((3, 3, 3))
+        box.export(folder / "mesh-mv.glb")
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            for bad in ("", "?height=abc", "?height=5", "?height=nan", "?height=99999"):
+                code, _ = request(f"{base}/api/stl/{job_id}{bad}")
+                assert code == 400, bad
+            code, _ = request(f"{base}/api/stl/{'8' * 32}?height=100")
+            assert code == 404
+            with urlopen(f"{base}/api/stl/{job_id}?height=150", timeout=30) as response:
+                assert "attachment" in response.headers["Content-Disposition"]
+                data = response.read()
+            stl = trimesh.load(io.BytesIO(data), file_type="stl")
+            assert stl.is_watertight and stl.volume > 0
+            low, high = stl.bounds
+            assert abs(low[2]) < 1e-3 and abs(high[2] - 150) < 1e-3, "stands on the bed, Z up"
+            assert abs(low[0] + high[0]) < 1e-3 and abs(low[1] + high[1]) < 1e-3, "centred"
+            assert abs((high[0] - low[0]) - 75) < 1e-3, "keeps proportions"
+        finally:
+            server.shutdown()
+
+
+def test_turnaround_shape_engine_can_be_chosen():
+    with tempfile.TemporaryDirectory() as temp:
+        app.JOBS = Path(temp) / "jobs"
+        fake = Path(temp) / "fake_mv.py"
+        fake.write_text("import sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--output') + 1])\n"
+                        "out.with_name('argv.txt').write_text(' '.join(sys.argv[1:]))\nsys.exit('fim')\n",
+                        encoding="utf-8")
+        real_runner, app.MV_RUNNER = app.MV_RUNNER, fake
+        real_ready, app.shape21_ready = app.shape21_ready, lambda: True
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        buffer = io.BytesIO()
+        cut_out((9, 9, 9), 16).save(buffer, "PNG")
+        picture = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        try:
+            assert request(f"{base}/api/engines")[1] == {"shape21": True}
+            code, _ = request(f"{base}/api/generate-mv", {"front": picture, "shape": "xyz"})
+            assert code == 400
+            for shape in ("21", "mv"):
+                code, answer = request(f"{base}/api/generate-mv", {"front": picture, "shape": shape})
+                assert code == 202, answer
+                wait(base, answer["id"])
+                assert f"--shape {shape}" in (app.JOBS / answer["id"] / "0" / "argv.txt").read_text()
+            app.shape21_ready = lambda: False
+            code, answer = request(f"{base}/api/generate-mv", {"front": picture, "shape": "21"})
+            assert code == 503 and "2.1" in answer["error"], answer
+        finally:
+            app.MV_RUNNER, app.shape21_ready = real_runner, real_ready
+            server.shutdown()
 
 
 def test_ai_texture_is_an_extra_that_keeps_the_default_mesh():
