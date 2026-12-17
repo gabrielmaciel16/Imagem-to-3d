@@ -38,6 +38,8 @@ Medido numa RTX 3060 Ti de 8 GB: a forma pelo Hunyuan 2.1 usa cerca de 1,5 GB de
 
 Na página, "Simetria" copia o lado esquerdo ou direito do personagem para o outro depois de gerar a forma, num plano procurado pela própria malha. O que existir só no lado descartado some.
 
+Na folha com várias vistas, a distribuição "Automática" encontra cada pose sozinha, ignora títulos, linhas de referência, silhuetas de escala e painéis de detalhe, e dá nome a cada pose pelo rótulo escrito ao lado (lido com o OCR do próprio Windows, `ocr_windows.ps1`). Sem rótulo, o nome vem da forma: contorno simétrico é frente ou costas, assimétrico é lado; a primeira pose simétrica é tratada como frente. Lados e vistas 3/4 trocados são corrigidos na textura pelo encaixe da silhueta. As outras distribuições fixas continuam disponíveis.
+
 ### Textura, materiais e esqueleto
 
 - **Alinhamento:** cada vista é encaixada na silhueta da malha, com correção de giro e de lado trocado. A página mostra a porcentagem de encaixe.
@@ -53,7 +55,7 @@ Na página, "Simetria" copia o lado esquerdo ou direito do personagem para o out
 
 - **Textura por IA (experimental):** o botão "Gerar textura por IA" usa o Hunyuan3D-Paint em modelos do turnaround. Testado numa RTX 3060 Ti de 8 GB: cerca de 3 minutos e pico de 4,6 GB, com a malha reduzida para 60 mil faces. Na primeira vez baixa cerca de 9,5 GB para `models/tencent/Hunyuan3D-2`. Sai como um GLB separado; a textura padrão não muda. No personagem testado as emendas ficaram mais limpas, mas a IA perdeu detalhes e trocou o rosto mecânico por um humano. O rasterizador em `paint_compat/` substitui o módulo C++ do motor, então não é preciso compilar nada.
 
-As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_lod`, `-m tests.test_symmetry`, `-m tests.test_server`, `-m tests.test_cutout`, `-m tests.test_launcher`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
+As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_lod`, `-m tests.test_symmetry`, `-m tests.test_server`, `-m tests.test_cutout`, `-m tests.test_sheet_views`, `-m tests.test_launcher`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
 
 O envio de uma folha única aceita PNG, JPG ou WebP com até 80 MB e 48 megapixels. A imagem original é preservada como `complete-original.*` e uma prévia menor aparece em **Completo**. O programa divide a folha em quadros iguais: três, quatro, cinco, seis, oito ou dez lado a lado; grades 2×2, 3×2, 4×2 ou 5×2; ou quatro empilhados. Confira as prévias e escolha o nome de cada vista; para quadros de largura ou altura diferente, envie as vistas separadamente. Os campos de partes do corpo também podem acompanhar o envio da folha.
 

@@ -610,6 +610,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(202, json.dumps({"id": job_id}).encode())
         if self.path == "/api/generate-mv":
             return self.generate_multiview()
+        if self.path == "/api/sheet":
+            return self.sheet()
         if self.path != "/api/generate":
             return self.respond(404, b"{}")
         try:
@@ -663,6 +665,33 @@ class Handler(BaseHTTPRequestHandler):
                 jobs[job_id] = {"status": "running", "message": "Stable Fast 3D gerando forma, UV e materiais...", "engine": "sf3d"}
             threading.Thread(target=run_sf3d_job, args=(job_id, image_path, texture_size, remove_bg, remesh), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
+
+    def sheet(self):
+        """Poses found on a turnaround sheet, each with a view name and a box from 0 to 1."""
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= MAX_MULTIVIEW_BYTES:
+                raise ValueError("Envio vazio ou grande demais")
+            encoded = json.loads(self.rfile.read(size)).get("image")
+            if not isinstance(encoded, str) or not encoded.startswith("data:image/") or "," not in encoded:
+                raise ValueError("Imagem inválida")
+            raw = base64.b64decode(encoded.split(",", 1)[1], validate=True)
+            if len(raw) > MAX_COMPLETE_BYTES:
+                raise ValueError("Folha grande demais")
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.format not in {"PNG", "JPEG", "WEBP"} or source.width * source.height > 48_000_000:
+                    raise ValueError("Formato ou tamanho inválido")
+                picture = source.convert("RGB")
+        except (ValueError, TypeError, AttributeError, binascii.Error, json.JSONDecodeError, OSError) as exc:
+            return self.respond(400, json.dumps({"error": str(exc)}).encode())
+        import tempfile
+        import sheet_views
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "folha.png"
+            picture.save(path)
+            views = sheet_views.analyze(path)
+        return self.respond(200, json.dumps({"views": views}).encode())
 
     def generate_multiview(self):
         if not MV_PYTHON.is_file() or not MV_RUNNER.is_file():

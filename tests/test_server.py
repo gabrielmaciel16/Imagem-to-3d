@@ -118,6 +118,23 @@ def test_quad_version_over_http():
         assert "quadriláteros" in job["message"], job["message"]
 
 
+def test_sheet_poses_are_found_and_named_by_the_server():
+    import base64, io
+    from tests.test_sheet_views import sheet
+
+    buffer = io.BytesIO()
+    sheet(["BACK VIEW", "LEFT SIDE VIEW", "FRONT VIEW", None, None]).save(buffer, "PNG")
+    image = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+    with server() as port:
+        status, _, _ = call(port, "POST", "/api/sheet", {"Content-Type": "application/json"}, json.dumps({"image": "x"}))
+        assert status == 400
+        status, _, body = call(port, "POST", "/api/sheet", {"Content-Type": "application/json"}, json.dumps({"image": image}))
+        assert status == 200, body
+        found = json.loads(body)["views"]
+        assert [v["view"] for v in found] == ["back", "left", "front", "right"], found
+        assert [v["how"] for v in found] == ["texto", "texto", "texto", "forma"], found
+
+
 if __name__ == "__main__":
     failed = 0
     for name, check in list(globals().items()):
