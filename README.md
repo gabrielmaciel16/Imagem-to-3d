@@ -1,6 +1,6 @@
 # Imagem para 3D local
 
-Interface local para o [TripoSR](https://github.com/VAST-AI-Research/TripoSR), o [Stable Fast 3D](https://github.com/Stability-AI/stable-fast-3d), da Stability AI, e o [Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2), da Tencent. Gera um GLB com malha e textura UV a partir de uma imagem ou de vistas de um turnaround.
+Interface local para os modelos [Hunyuan3D-2.1 e Hunyuan3D-2mv](https://github.com/Tencent-Hunyuan/Hunyuan3D-2), da Tencent. Gera um GLB com malha e textura UV a partir de uma imagem ou de vistas de um turnaround.
 
 ## Iniciar neste computador
 
@@ -20,11 +20,11 @@ Copie a pasta do aplicativo (sem `.venv*`, `models/` e `jobs/`) ou clone o repos
 powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 ```
 
-O script baixa os motores, cria os dois ambientes Python com as versões listadas em `requirements-app.txt` e `requirements-mv.txt` e baixa vários GB. O `ImagemTo3D.exe` oferece rodar esse instalador quando o ambiente não existe. Se o app já estiver aberto com arquivos antigos, o `.exe` o reinicia; durante uma geração ele espera e avisa. Os ambientes Python não podem ser copiados de um computador para outro.
+O script baixa os motores, cria o ambiente Python `.venv-mv` com as versões listadas em `requirements-mv.txt` e baixa vários GB. O `ImagemTo3D.exe` roda o servidor com o `.venv-mv` e oferece rodar esse instalador quando o ambiente não existe. Se o app já estiver aberto com arquivos antigos, o `.exe` o reinicia; durante uma geração ele espera e avisa. Os ambientes Python não podem ser copiados de um computador para outro.
 
-Os pesos do modelo `stabilityai/TripoSR` já foram baixados neste computador. Os pesos multivista (~5 GB) são baixados na primeira geração e guardados em `models/`. O aplicativo não envia suas imagens para o Tripo Studio. Imagens e modelos gerados ficam em `jobs/`.
+O TripoSR e o TRELLIS.2 foram removidos para liberar cerca de 29 GB; o código do TripoSR em `engine/` ficou apenas como histórico. Os pesos multivista (~5 GB) são baixados na primeira geração e guardados em `models/`. O aplicativo não envia suas imagens para o Tripo Studio. Imagens e modelos gerados ficam em `jobs/`.
 
-O modo de uma imagem oferece **Stable Fast 3D** como alternativa. Instale o Visual Studio 2022 com **Desenvolvimento para Desktop com C++**, abra um Developer PowerShell e execute `powershell -ExecutionPolicy Bypass -File .\instalar-sf3d.ps1`. Depois solicite acesso ao modelo [stabilityai/stable-fast-3d](https://huggingface.co/stabilityai/stable-fast-3d), faça login no Hugging Face e escolha o motor na interface. O SF3D já entrega UV, base color, normal map e parâmetros de roughness/metallic em um GLB; o README do projeto informa aproximadamente 6 GB de VRAM por imagem. O suporte oficial para Windows é experimental. Se o compilador ou o acesso ao checkpoint faltar, o aplicativo informa o requisito e o TripoSR continua disponível.
+O modo de uma imagem oferece **Stable Fast 3D** como alternativa. Instale o Visual Studio 2022 com **Desenvolvimento para Desktop com C++**, abra um Developer PowerShell e execute `powershell -ExecutionPolicy Bypass -File .\instalar-sf3d.ps1`. Depois solicite acesso ao modelo [stabilityai/stable-fast-3d](https://huggingface.co/stabilityai/stable-fast-3d), faça login no Hugging Face e escolha o motor na interface. O SF3D já entrega UV, base color, normal map e parâmetros de roughness/metallic em um GLB; o README do projeto informa aproximadamente 6 GB de VRAM por imagem. O suporte oficial para Windows é experimental. Se o compilador ou o acesso ao checkpoint faltar, o aplicativo informa o requisito.
 
 O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplicativo projeta as cores das vistas sobre uma textura UV dentro do GLB. Frente, costas e os dois lados determinam a forma; topo, baixo e ângulos 3/4 também contribuem para a textura. Fotos de cabeça, braço, perna, torso, mãos e pés ficam salvas como referências, sem uso na superfície. Na folha, o cartão "+" depois do último recorte adiciona outro ponto de vista, escolhido na folha inteira. A opção "Outra (escrever)" aceita qualquer nome de parte; a imagem é salva como `parte-NN.png`, com o nome em `partes.json`. "Lado esquerdo" é o lado esquerdo do personagem: na imagem, o rosto aponta para a esquerda.
 
@@ -32,7 +32,9 @@ O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplic
 
 Testado numa RTX 3060 Ti de 8 GB com os pesos de 7,4 GB em `models/hunyuan21-int8`: cerca de 2 min e meio por modelo, com pico de 1 GB alocado pelo PyTorch. Sai sem textura. Na única imagem testada a forma ficou próxima da do modelo de várias vistas, com mais detalhe no rosto e no peito, mas com alguns fragmentos soltos.
 
-No turnaround, "Motor da forma" permite usar o Hunyuan 2.1 para a forma e continuar com a cor de todas as vistas. É o padrão quando o 2.1 está instalado; o 2mv continua disponível e é o único que usa costas e lados para a forma.
+A página tem um só caminho: envie a frente (e outras vistas, se tiver) ou uma folha, e o app escolhe os motores. A forma vem do Hunyuan 2.1 quando os pesos estão instalados, com o Hunyuan 2mv como reserva; a cor vem de todas as vistas. A posição de cada câmera, incluindo giro e inclinação, é estimada pela silhueta.
+
+Medido numa RTX 3060 Ti de 8 GB: a forma pelo Hunyuan 2.1 usa cerca de 1,5 GB de memória de vídeo; o 2mv de reserva, carregado uma parte de cada vez, cerca de 3,4 GB. A remoção de fundo e a textura rodam no processador (cerca de 1 minuto para um modelo de 190 mil triângulos). O servidor só atende a própria página, em 127.0.0.1 ou localhost.
 
 ### Textura, materiais e esqueleto
 

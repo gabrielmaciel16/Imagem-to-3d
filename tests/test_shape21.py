@@ -47,6 +47,33 @@ def test_engine_failure_is_reported_with_its_message():
             raise AssertionError("must fail")
 
 
+def test_automatic_engine_falls_back_to_the_multiview_model():
+    calls = []
+
+    def broken(front):
+        calls.append("21")
+        raise RuntimeError("sem memoria")
+
+    def working(front):
+        calls.append("21")
+        return "malha 21"
+
+    def multiview():
+        calls.append("mv")
+        return "malha mv"
+
+    assert shape21.choose("auto", None, working, multiview, available=True) == "malha 21"
+    assert shape21.choose("auto", None, broken, multiview, available=True) == "malha mv"
+    assert shape21.choose("auto", None, working, multiview, available=False) == "malha mv"
+    assert calls == ["21", "21", "mv", "mv"]
+    try:
+        shape21.choose("21", None, broken, multiview, available=True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("an explicit choice must not be replaced silently")
+
+
 if __name__ == "__main__":
     failed = 0
     for name, check in list(globals().items()):

@@ -1,6 +1,6 @@
 """The launcher replaces a running server that is older than the files on disk.
 
-Run with: .venv\\Scripts\\python.exe -m tests.test_launcher
+Run with: .venv-mv\\Scripts\\python.exe -m tests.test_launcher
 """
 
 from pathlib import Path

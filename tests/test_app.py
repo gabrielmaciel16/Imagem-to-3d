@@ -33,7 +33,7 @@ def cut_out(color, size=128):
 
 
 def wait(base, job_id):
-    for _ in range(180):
+    for _ in range(600):  # the Blender rig alone takes about 3 minutes
         _, status = request(f"{base}/api/jobs/{job_id}")
         if status["status"] != "running":
             return status
@@ -217,11 +217,11 @@ def test_turnaround_shape_engine_can_be_chosen():
             assert request(f"{base}/api/engines")[1] == {"shape21": True}
             code, _ = request(f"{base}/api/generate-mv", {"front": picture, "shape": "xyz"})
             assert code == 400
-            for shape in ("21", "mv"):
-                code, answer = request(f"{base}/api/generate-mv", {"front": picture, "shape": shape})
+            for shape in ("21", "mv", None):
+                code, answer = request(f"{base}/api/generate-mv", {"front": picture, **({"shape": shape} if shape else {})})
                 assert code == 202, answer
                 wait(base, answer["id"])
-                assert f"--shape {shape}" in (app.JOBS / answer["id"] / "0" / "argv.txt").read_text()
+                assert f"--shape {shape or 'auto'}" in (app.JOBS / answer["id"] / "0" / "argv.txt").read_text()
             app.shape21_ready = lambda: False
             code, answer = request(f"{base}/api/generate-mv", {"front": picture, "shape": "21"})
             assert code == 503 and "2.1" in answer["error"], answer

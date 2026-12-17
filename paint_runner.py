@@ -57,8 +57,7 @@ def main():
     import torch
     import trimesh
     from PIL import Image
-    from hy3dgen.rembg import BackgroundRemover
-    from cutout import has_cutout
+    from cutout import ensure_cutout
     from hy3dgen.texgen import pipelines
 
     started = time.time()
@@ -86,14 +85,9 @@ def main():
         mesh = trimesh.Trimesh(reduced.vertex_matrix(), reduced.face_matrix(), process=False)
     log(f"Malha com {len(mesh.faces)} faces")
 
-    remover = None
     images = []
     for path in args.images:
-        picture = Image.open(path).convert("RGBA")
-        if not has_cutout(picture):
-            remover = remover or BackgroundRemover()
-            picture = remover(picture.convert("RGB"))
-        images.append(picture)
+        images.append(ensure_cutout(Image.open(path).convert("RGBA")))
 
     # Load on the CPU and let diffusers move one model at a time to the 8 GB card.
     class Config(pipelines.Hunyuan3DTexGenConfig):

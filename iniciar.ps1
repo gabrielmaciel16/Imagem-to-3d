@@ -1,6 +1,6 @@
 $appDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $appDir
-$python = Join-Path $appDir '.venv\Scripts\python.exe'
+$python = Join-Path $appDir '.venv-mv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) {
     Write-Error 'Ambiente Python não encontrado. Consulte README.md.'
     exit 1
@@ -28,7 +28,7 @@ if (-not $ready) {
     }
 }
 if (-not $ready) {
-    Write-Error 'O aplicativo não iniciou. Execute .venv\Scripts\python.exe app.py para ver o erro.'
+    Write-Error 'O aplicativo não iniciou. Execute .venv-mv\Scripts\python.exe app.py para ver o erro.'
     exit 1
 }
 Start-Process 'http://127.0.0.1:7861'

@@ -44,8 +44,17 @@ def multiview_shape(args, images):
 
     print("Carregando Hunyuan3D-2mv...", flush=True)
     pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-        "tencent/Hunyuan3D-2mv", subfolder=subfolder, variant="fp16"
+        "tencent/Hunyuan3D-2mv", subfolder=subfolder, variant="fp16", device="cpu"
     )
+    # One part at a time on the card (image encoder, then shape model, then
+    # decoder) instead of all three at once. The engine's own
+    # enable_model_cpu_offload looks for an attribute it does not have.
+    from accelerate import cpu_offload_with_hook
+
+    hook = None
+    for part in (pipeline.conditioner, pipeline.model, pipeline.vae):
+        _, hook = cpu_offload_with_hook(part, "cuda", prev_module_hook=hook)
+    pipeline.device = torch.device("cuda")
     print("Gerando forma 3D...", flush=True)
 
     def generate(resolution):
@@ -73,37 +82,27 @@ def main():
     for view in ("front", "back", "left", "right"):
         parser.add_argument(f"--{view}", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--shape", choices=("mv", "21"), default="mv")
+    parser.add_argument("--shape", choices=("auto", "mv", "21"), default="auto")
     parser.add_argument("--steps", type=int, default=30)
     parser.add_argument("--resolution", type=int, default=256)
     args = parser.parse_args()
     if args.front is None:
         parser.error("A vista frontal é obrigatória")
 
-    from hy3dgen.rembg import BackgroundRemover
-    from cutout import has_cutout
+    from cutout import ensure_cutout
 
-    background_remover = None
     images = {}
-    for view in ("front",) if args.shape == "21" else ("front", "back", "left", "right"):
+    for view in ("front", "back", "left", "right"):
         path = getattr(args, view)
         if path is None:
             continue
         with Image.open(path) as source:
-            picture = source.convert("RGBA")
-        if not has_cutout(picture):
-            if background_remover is None:
-                background_remover = BackgroundRemover()
-            picture = background_remover(picture.convert("RGB"))
-        images[view] = picture
+            images[view] = ensure_cutout(source.convert("RGBA"))
 
-    if args.shape == "21":
-        import shape21
+    import shape21
 
-        print("Gerando forma com Hunyuan 2.1 (usa a vista frontal)...", flush=True)
-        mesh = shape21.generate(images["front"])
-    else:
-        mesh = multiview_shape(args, images)
+    mesh = shape21.choose(args.shape, images["front"], shape21.generate,
+                          lambda: multiview_shape(args, images), shape21.ready())
     from mesh_tools import repair
 
     mesh = repair(clean_mesh(mesh))

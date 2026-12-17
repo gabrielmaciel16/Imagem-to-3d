@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $appDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$basePython = Join-Path $appDir '.venv\Scripts\python.exe'
+$basePython = Join-Path $appDir '.venv-mv\Scripts\python.exe'
 $sfPython = Join-Path $appDir '.venv-mv\Scripts\python.exe'
 $repo = Join-Path $appDir 'stable-fast-3d'
 if (-not (Test-Path -LiteralPath $basePython)) { throw 'Ambiente principal não encontrado.' }

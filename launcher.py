@@ -71,7 +71,7 @@ def main():
     # The application files live beside the executable, so use that directory
     # when frozen and the script directory during development.
     root = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-    python = root / ".venv" / "Scripts" / "python.exe"
+    python = root / ".venv-mv" / "Scripts" / "python.exe"
     if not python.is_file():
         installer = root / "instalar.ps1"
         print("O ambiente Python ainda nao foi instalado neste computador.")
@@ -83,7 +83,7 @@ def main():
             return 1
     outcome = ensure_server(PORT, root, python)
     if outcome == "failed":
-        print("O aplicativo nao iniciou. Execute .venv\\Scripts\\python.exe app.py para ver o erro.")
+        print("O aplicativo nao iniciou. Execute .venv-mv\\Scripts\\python.exe app.py para ver o erro.")
         input("Pressione Enter para fechar...")
         return 1
     webbrowser.open(f"http://127.0.0.1:{PORT}")

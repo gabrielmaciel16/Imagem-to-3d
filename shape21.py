@@ -33,6 +33,19 @@ def squared(picture, margin=1.15):
     return square
 
 
+def choose(shape, front, engine, multiview, available):
+    """Shape from the best engine for "auto", falling back to the multiview model."""
+    if shape == "mv" or (shape == "auto" and not available):
+        return multiview()
+    try:
+        return engine(front)
+    except RuntimeError as exc:
+        if shape != "auto":
+            raise
+        print(f"{exc}\nUsando o Hunyuan 2mv no lugar.", flush=True)
+        return multiview()
+
+
 def generate(front, python=PYTHON, runner=RUNNER):
     """Mesh of the cut-out front picture, in the same axes as the multiview engine."""
     with tempfile.TemporaryDirectory() as temp:

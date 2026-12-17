@@ -18,7 +18,7 @@ import trimesh
 import xatlas
 
 import mesh_lod
-from cutout import has_cutout
+from cutout import has_cutout, remove_background
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "multiview-engine"))
@@ -77,14 +77,12 @@ def reduce_baked_lighting(rgba, strength):
     return corrected
 
 
-def load_view(path, background_remover, delight_strength=0.0):
+def load_view(path, background_remover=(None,), delight_strength=0.0):
+    """Cut-out view, at most 1024 pixels; `background_remover[0]` replaces the default remover."""
     with Image.open(path) as source:
         picture = source.convert("RGBA")
     if not has_cutout(picture):
-        if background_remover[0] is None:
-            from hy3dgen.rembg import BackgroundRemover
-            background_remover[0] = BackgroundRemover()
-        picture = background_remover[0](picture.convert("RGB"))
+        picture = (background_remover[0] or remove_background)(picture.convert("RGB")).convert("RGBA")
     picture.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
     rgba = np.asarray(picture.convert("RGBA"), dtype=np.uint8)
     rgba = reduce_baked_lighting(rgba, delight_strength)
@@ -96,7 +94,8 @@ def load_view(path, background_remover, delight_strength=0.0):
     return rgba, bbox
 
 
-def view_axes(name, yaw=0.0, mirrored=False):
+def view_axes(name, yaw=0.0, mirrored=False, pitch=0.0):
+    """Orthographic camera: unit vectors toward the camera, image right and image up."""
     direction = np.asarray(VIEW_DIRECTIONS[name], dtype=np.float32)
     if mirrored:
         direction = direction * np.array([-1, 1, 1], dtype=np.float32)
@@ -104,13 +103,16 @@ def view_axes(name, yaw=0.0, mirrored=False):
     if name in ("top", "bottom"):
         horizontal = np.array([1, 0, 0], dtype=np.float32)
         vertical = np.array([0, 0, -1 if name == "top" else 1], dtype=np.float32)
-        return direction, horizontal, vertical
-    if yaw:
-        c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
-        x, _, z = direction
-        direction = np.array([c * x + s * z, 0, -s * x + c * z], dtype=np.float32)
-    horizontal = np.array([direction[2], 0, -direction[0]], dtype=np.float32)
-    vertical = np.array([0, 1, 0], dtype=np.float32)
+    else:
+        if yaw:
+            c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+            x, _, z = direction
+            direction = np.array([c * x + s * z, 0, -s * x + c * z], dtype=np.float32)
+        horizontal = np.array([direction[2], 0, -direction[0]], dtype=np.float32)
+        vertical = np.array([0, 1, 0], dtype=np.float32)
+    if pitch:  # tilt around the image's horizontal axis
+        c, s = np.float32(np.cos(np.radians(pitch))), np.float32(np.sin(np.radians(pitch)))
+        direction, vertical = c * direction + s * vertical, c * vertical - s * direction
     return direction, horizontal, vertical
 
 
@@ -126,6 +128,10 @@ def silhouette(points, faces, size=384):
     for triangle in pixels[faces]:
         cv2.fillConvexPoly(mask, triangle, 1)
     return mask, low, high, scale
+
+
+# A camera has a single scale; this much difference absorbs shape errors only.
+MAX_STRETCH = 0.12
 
 
 def align_silhouette(mask, alpha):
@@ -144,7 +150,10 @@ def align_silhouette(mask, alpha):
         return np.count_nonzero(warped & target) / union if union else 0.0
 
     def from_box(x0, y0, x1, y1):
-        return [(x1 - x0) / max(mask.shape[1] - 1, 1), (y1 - y0) / max(mask.shape[0] - 1, 1), x0, y0]
+        sx, sy = (x1 - x0) / max(mask.shape[1] - 1, 1), (y1 - y0) / max(mask.shape[0] - 1, 1)
+        if abs(sx / sy - 1) > MAX_STRETCH:  # same scale both ways, around the box center
+            sx = sy = float(np.sqrt(sx * sy))
+        return [sx, sy, (x0 + x1 - sx * (mask.shape[1] - 1)) / 2, (y0 + y1 - sy * (mask.shape[0] - 1)) / 2]
 
     # Start from the whole bounding box and from the largest blob alone, so a
     # leftover speck of background cannot fix the scale.
@@ -161,6 +170,15 @@ def align_silhouette(mask, alpha):
         rounds = 0
         while improved and rounds < 8:
             improved, rounds = False, rounds + 1
+            for sign in (1, -1):
+                candidate = list(best)
+                for axis in (0, 1):
+                    candidate[axis] *= 1 + sign * step
+                    candidate[axis + 2] -= sign * step * best[axis] * (mask.shape[1 - axis] - 1) / 2
+                value = score(candidate)
+                if value > best_score + 1e-4:
+                    best, best_score, improved = candidate, value, True
+                    break
             for index in range(4):
                 delta = step * (best[index] if index < 2 else max(width, height))
                 for sign in (1, -1):
@@ -168,6 +186,8 @@ def align_silhouette(mask, alpha):
                     candidate[index] += sign * delta
                     if index < 2:  # keep the mesh centred while scaling
                         candidate[index + 2] -= sign * delta * (mask.shape[1 - index] - 1) / 2
+                        if abs(candidate[0] / candidate[1] - 1) > MAX_STRETCH:
+                            continue
                     value = score(candidate)
                     if value > best_score + 1e-4:
                         best, best_score, improved = candidate, value, True
@@ -196,9 +216,55 @@ def depth_buffer(view, vertices, faces):
     return buffer
 
 
+def fit_view(name, yaw, mirrored, pitch, vertices, faces, alpha):
+    """Camera at the given angles, scaled and placed to cover the picture's outline."""
+    direction, horizontal, vertical = view_axes(name, yaw, mirrored, pitch)
+    points = np.column_stack((vertices @ horizontal, vertices @ vertical))
+    mask, low, high, scale = silhouette(points, faces)
+    transform, iou = align_silhouette(mask, alpha)
+    return {"name": name, "direction": direction, "horizontal": horizontal, "vertical": vertical,
+            "low": low, "high": high, "scale": scale, "transform": transform, "iou": iou,
+            "yaw": yaw, "pitch": pitch, "mirrored": mirrored}
+
+
+def find_camera(name, vertices, faces, alpha):
+    # Turnaround cameras are rarely at exact angles, and side pictures are
+    # easy to label the wrong way round. The silhouette tells both.
+    if name in ("front", "back", "top", "bottom"):
+        candidates = [(0, False)]
+    else:
+        candidates = [(yaw, mirrored) for mirrored in (False, True)
+                      for yaw in (0, -15, -10, -5, 5, 10, 15)]
+    best = None
+    for yaw, mirrored in candidates:
+        found = fit_view(name, yaw, mirrored, 0, vertices, faces, alpha)
+        # Swapping the side needs much stronger evidence than a small turn.
+        margin = 0.01 if best is None or mirrored == best["mirrored"] else 0.03
+        if best is None or found["iou"] > best["iou"] + margin:
+            best = found
+    # The camera may also look down or up, above all in "top view" drawings.
+    tilts = (-45, -30, -15, 15, 30, 45) if name in ("top", "bottom") else (-14, -7, 7, 14)
+    level = best
+    for tilt in tilts:
+        found = fit_view(name, level["yaw"], level["mirrored"], tilt, vertices, faces, alpha)
+        if found["iou"] > level["iou"] + 0.01 and found["iou"] > best["iou"]:
+            best = found
+    for step in (4, 2):
+        if best["pitch"]:
+            for tilt in (best["pitch"] - step, best["pitch"] + step):
+                found = fit_view(name, best["yaw"], best["mirrored"], tilt, vertices, faces, alpha)
+                if found["iou"] > best["iou"] + 0.001:
+                    best = found
+    return best
+
+
 def prepare_views(folder, mesh, delight_strength=0.0):
     vertices = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int64)
+    # Searching for the camera only needs the outline, so a light copy is enough.
+    light = mesh_lod.decimate(mesh, 20_000) if len(faces) > 20_000 else mesh
+    light_vertices = np.asarray(light.vertices, dtype=np.float32)
+    light_faces = np.asarray(light.faces, dtype=np.int64)
     tolerance = float(np.ptp(vertices, axis=0).max()) * 0.015
     remover = [None]
     prepared = []
@@ -210,25 +276,9 @@ def prepare_views(folder, mesh, delight_strength=0.0):
             continue
         image, _ = load_view(path, remover, delight_strength)
         alpha = (image[:, :, 3] > 32).astype(np.uint8)
-        # Turnaround cameras are rarely at exact angles, and side pictures are
-        # easy to label the wrong way round. The silhouette tells both.
-        if name in ("front", "back", "top", "bottom"):
-            candidates = [(0, False)]
-        else:
-            candidates = [(yaw, mirrored) for mirrored in (False, True)
-                          for yaw in (0, -15, -10, -5, 5, 10, 15)]
-        best = None
-        for yaw, mirrored in candidates:
-            direction, horizontal, vertical = view_axes(name, yaw, mirrored)
-            points = np.column_stack((vertices @ horizontal, vertices @ vertical))
-            mask, low, high, scale = silhouette(points, faces)
-            transform, iou = align_silhouette(mask, alpha)
-            # Swapping the side needs much stronger evidence than a small turn.
-            margin = 0.01 if best is None or mirrored == best["mirrored"] else 0.03
-            if best is None or iou > best["iou"] + margin:
-                best = {"name": name, "image": image, "direction": direction, "horizontal": horizontal,
-                        "vertical": vertical, "low": low, "high": high, "scale": scale,
-                        "transform": transform, "iou": iou, "yaw": yaw, "mirrored": mirrored}
+        found = find_camera(name, light_vertices, light_faces, alpha)
+        best = fit_view(name, found["yaw"], found["mirrored"], found["pitch"], vertices, faces, alpha)
+        best["image"] = image
         best["depth"] = depth_buffer(best, vertices, faces)
         best["tolerance"] = tolerance
         # Pixels on the outline mix object and background, so trust them less.
@@ -236,7 +286,8 @@ def prepare_views(folder, mesh, delight_strength=0.0):
         best["interior"] = np.clip((inside - 1.0) / 4.0, 0.0, 1.0).astype(np.float32) * alpha
         prepared.append(best)
         swapped = ", lado trocado corrigido" if best["mirrored"] else ""
-        print(f"Vista {name}: encaixe {best['iou']:.0%}, ajuste de giro {best['yaw']}°{swapped}", flush=True)
+        print(f"Vista {name}: encaixe {best['iou']:.0%}, giro {best['yaw']}°, "
+              f"inclinação {best['pitch']}°{swapped}", flush=True)
     if not prepared:
         raise ValueError("Nenhuma vista de cor disponível")
     return prepared
@@ -301,7 +352,7 @@ def blend_views(views, positions, normals):
             gain = np.clip(np.median(ratio, axis=0), 0.8, 1.25).astype(np.float32)
         total += color * gain * weight[:, None]
         weights += weight
-        report.append({"name": view["name"], "iou": round(float(view["iou"]), 3), "yaw": view["yaw"],
+        report.append({"name": view["name"], "iou": round(float(view["iou"]), 3), "yaw": view["yaw"], "pitch": view["pitch"],
                        "mirrored": view["mirrored"],
                        "gain": [round(float(g), 3) for g in gain]})
     seen = weights > 1e-4

@@ -32,7 +32,6 @@ foreach ($engine in $engines) {
 }
 
 $environments = @(
-    @{ Name = '.venv'; Requirements = 'requirements-app.txt' },
     @{ Name = '.venv-mv'; Requirements = 'requirements-mv.txt' }
 )
 foreach ($environment in $environments) {

@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import json
 import base64
 import binascii
+import gzip
 import io
 import mimetypes
 import os
@@ -27,6 +28,10 @@ JOBS = ROOT / "jobs"
 VERSION = app_version.fingerprint(ROOT)  # of the code this process loaded
 HTML = (ROOT / "index.html").read_bytes()
 VIEWER = (ROOT / "viewer.js").read_bytes()
+# Page and viewer are compressed once; they change only when the app restarts.
+STATIC = {"/": (HTML, "text/html; charset=utf-8"), "/viewer.js": (VIEWER, "text/javascript")}
+STATIC_GZ = {path: gzip.compress(body, 9) for path, (body, _) in STATIC.items()}
+LOCAL_NAMES = ("127.0.0.1", "localhost")
 THREE = ROOT / "node_modules" / "three"
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MODEL_VIEWS = ("front", "left", "back", "right")
@@ -251,6 +256,8 @@ def recolor_job(job_id, source_name, output_name, *options):
                 "references": reference_urls(job_id),
                 **info,
             }
+            if (folder / "mesh-mv-paint.glb").is_file():  # the AI texture is a separate file
+                jobs[job_id]["painted"] = f"/files/{job_id}/0/mesh-mv-paint.glb"
     except Exception as exc:
         with lock:
             jobs[job_id] = {"status": "error", "message": str(exc)}
@@ -339,7 +346,7 @@ def run_sf3d_job(job_id, image_path, texture_size, remove_bg, remesh):
             jobs[job_id] = {"status": "error", "message": str(exc), "engine": "sf3d"}
 
 
-def run_multiview_job(job_id, views, detail="normal", shape="mv"):
+def run_multiview_job(job_id, views, detail="normal", shape="auto"):
     folder = JOBS / job_id / "0"
     command = [str(MV_PYTHON), str(MV_RUNNER), "--output", str(folder / "mesh-mv.glb"), "--shape", shape]
     for view in MODEL_VIEWS:
@@ -349,7 +356,8 @@ def run_multiview_job(job_id, views, detail="normal", shape="mv"):
         resolution, steps = DETAIL_LEVELS[detail]
         with gpu_lock:
             result = subprocess.run(command + ["--resolution", str(resolution), "--steps", str(steps)],
-                                    cwd=ROOT, text=True, capture_output=True, errors="replace")
+                                    cwd=ROOT, text=True, capture_output=True, encoding="utf-8", errors="replace",
+                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         mesh = folder / "mesh-mv.glb"
         success = result.returncode == 0 and mesh.is_file() and mesh.stat().st_size > 0
         if success:
@@ -372,20 +380,50 @@ def run_multiview_job(job_id, views, detail="normal", shape="mv"):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def respond(self, status, body, content_type="application/json"):
+    def respond(self, status, body, content_type="application/json", etag=None, compressed=None):
+        """Send a body; with an ETag the browser may keep it and ask again cheaply."""
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        if compressed is not None and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = compressed
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-cache" if etag else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
+        if body is compressed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.end_headers()
         self.wfile.write(body)
 
+    def trusted(self):
+        """Only this computer's own page may use the app.
+
+        The Host check stops a website that renames itself to 127.0.0.1 from
+        reading answers; the Origin check stops forms on other sites from
+        starting work here.
+        """
+        host = urlparse("//" + self.headers.get("Host", "")).hostname
+        origin = self.headers.get("Origin")
+        if host not in LOCAL_NAMES:
+            return False
+        if origin is None:
+            return True
+        parsed = urlparse(origin)
+        return parsed.hostname in LOCAL_NAMES and parsed.port == self.server.server_port
+
     def do_GET(self):
+        if not self.trusted():
+            return self.respond(403, b"Acesso negado", "text/plain")
         path = urlparse(self.path).path
-        if path == "/":
-            return self.respond(200, HTML, "text/html; charset=utf-8")
-        if path == "/viewer.js":
-            return self.respond(200, VIEWER, "text/javascript")
+        if path in STATIC:
+            body, content_type = STATIC[path]
+            return self.respond(200, body, content_type, etag=f'"{VERSION}"', compressed=STATIC_GZ[path])
         if path == "/api/version":
             with lock:
                 busy = any(job.get("status") == "running" for job in jobs.values())
@@ -447,7 +485,12 @@ class Handler(BaseHTTPRequestHandler):
             file_path = JOBS / parts[2] / "0" / parts[4]
             if not file_path.is_file():
                 return self.respond(404, b"Arquivo nao encontrado", "text/plain")
-            return self.respond(200, file_path.read_bytes(), mimetypes.guess_type(file_path.name)[0] or "application/octet-stream")
+            stat = file_path.stat()
+            etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            if self.headers.get("If-None-Match") == etag:
+                return self.respond(304, b"", etag=etag)
+            return self.respond(200, file_path.read_bytes(),
+                                mimetypes.guess_type(file_path.name)[0] or "application/octet-stream", etag=etag)
         return self.respond(404, b"Nao encontrado", "text/plain")
 
     def stl(self, job_id):
@@ -512,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond(202, json.dumps({"id": job_id}).encode())
 
     def do_POST(self):
+        if not self.trusted():
+            return self.respond(403, b'{"error":"Acesso negado"}')
         if self.path.startswith("/api/paint/"):
             return self.paint()
         if self.path.startswith("/api/rig/"):
@@ -598,6 +643,8 @@ class Handler(BaseHTTPRequestHandler):
         if quality not in {"128", "192", "256"}:
             return self.respond(400, b'{"error":"Qualidade invalida"}')
         engine = self.headers.get("X-Engine", "triposr").lower()
+        if engine == "triposr":
+            return self.respond(410, json.dumps({"error": "TripoSR foi removido. Use a página principal, que escolhe o motor sozinha."}).encode())
         if engine not in {"triposr", "sf3d", "hunyuan21", "trellis2"}:
             return self.respond(400, b'{"error":"Motor invalido"}')
         try:
@@ -657,8 +704,8 @@ class Handler(BaseHTTPRequestHandler):
             detail = data.pop("detail", "normal") if isinstance(data, dict) else "normal"
             if detail not in DETAIL_LEVELS:
                 raise ValueError("Nível de detalhe inválido")
-            shape = data.pop("shape", "mv") if isinstance(data, dict) else "mv"
-            if shape not in ("mv", "21"):
+            shape = data.pop("shape", "auto") if isinstance(data, dict) else "auto"
+            if shape not in ("auto", "mv", "21"):
                 raise ValueError("Motor de forma inválido")
             custom = data.pop("custom", []) if isinstance(data, dict) else []
             if not isinstance(custom, list) or len(custom) > MAX_CUSTOM_PARTS:
@@ -722,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
                 names[f"parte-{number:02}.png"] = name
             (folder / "partes.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
         with lock:
-            jobs[job_id] = {"status": "running", "message": "Gerando forma com frente, costas e lados enviados..."}
+            jobs[job_id] = {"status": "running", "message": "Gerando o modelo..."}
         threading.Thread(target=run_multiview_job, args=(job_id, paths, detail, shape), daemon=True).start()
         return self.respond(202, json.dumps({"id": job_id}).encode())
 

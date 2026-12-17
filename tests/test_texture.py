@@ -44,6 +44,41 @@ def test_a_few_see_through_pixels_do_not_count_as_a_removed_background():
         assert not calls, "a real cut-out is used as it is"
 
 
+def tilted_model():
+    """No symmetry, so a wrong camera angle cannot fit as well as the right one."""
+    parts = []
+    for size, place in (((1, 2, 0.5), (0, 0, 0)), ((0.6, 0.3, 0.9), (0.5, 0.8, 0.4)),
+                        ((0.3, 0.3, 1.2), (-0.4, -0.5, 0.5))):
+        part = trimesh.creation.box(size)
+        part.apply_translation(place)
+        parts.append(part)
+    return trimesh.util.concatenate(parts)
+
+
+def test_picture_is_not_stretched_more_one_way_than_the_other():
+    """A camera has one scale; free scales would hide a wrong viewing angle."""
+    mask = np.ones((200, 100), dtype=np.uint8)
+    alpha = picture(300, (50, 100, 250, 200), (1, 1, 1))[:, :, 3]   # twice as wide as tall
+    (sx, sy, _, _), _ = tr.align_silhouette(mask, alpha)
+    assert abs(sx / sy - 1) <= tr.MAX_STRETCH + 1e-6, (sx, sy)
+
+
+def test_camera_tilt_is_recovered_from_the_silhouette():
+    """A "top view" drawing is usually a high three-quarter look, not straight down."""
+    mesh = tilted_model()
+    for name, tilt in (("top", -35), ("front", 14)):
+        direction, horizontal, vertical = tr.view_axes(name, pitch=tilt)
+        points = np.column_stack((mesh.vertices @ horizontal, mesh.vertices @ vertical))
+        mask = tr.silhouette(points, mesh.faces, size=300)[0]
+        rgba = np.zeros((mask.shape[0] + 20, mask.shape[1] + 20, 4), dtype=np.uint8)
+        rgba[10:-10, 10:-10][mask > 0] = (90, 90, 90, 255)
+        with tempfile.TemporaryDirectory() as temp:
+            Image.fromarray(rgba).save(Path(temp) / f"{name}.png")
+            view = tr.prepare_views(Path(temp), mesh)[0]
+        assert view["iou"] > 0.95, (name, view["iou"], view["pitch"])
+        assert abs(view["pitch"] - tilt) <= 4, (name, view["pitch"])
+
+
 def test_gutter_takes_color_of_nearest_island():
     image = np.zeros((32, 32, 3), dtype=np.uint8)
     covered = np.zeros((32, 32), dtype=bool)
