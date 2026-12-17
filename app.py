@@ -17,10 +17,13 @@ import sys
 import threading
 import uuid
 
+import app_version
+
 
 ROOT = Path(__file__).resolve().parent
 ENGINE = ROOT / "engine" / "run.py"
 JOBS = ROOT / "jobs"
+VERSION = app_version.fingerprint(ROOT)  # of the code this process loaded
 HTML = (ROOT / "index.html").read_bytes()
 VIEWER = (ROOT / "viewer.js").read_bytes()
 THREE = ROOT / "node_modules" / "three"
@@ -370,6 +373,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, HTML, "text/html; charset=utf-8")
         if path == "/viewer.js":
             return self.respond(200, VIEWER, "text/javascript")
+        if path == "/api/version":
+            with lock:
+                busy = any(job.get("status") == "running" for job in jobs.values())
+            answer = {"app": "image3d", "version": VERSION, "pid": os.getpid(), "busy": busy}
+            return self.respond(200, json.dumps(answer).encode())
         if path.startswith("/vendor/"):
             relative = path.removeprefix("/vendor/")
             candidate = (THREE / relative).resolve()

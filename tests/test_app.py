@@ -7,6 +7,7 @@ from pathlib import Path
 import base64
 import io
 import json
+import os
 import struct
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from PIL import Image
 import trimesh
 
 import app
+import app_version
 import mesh_tools
 import texture_runner
 from tests.test_retexture import request
@@ -137,6 +139,23 @@ def test_typed_part_names_are_saved_as_references():
         finally:
             app.MV_RUNNER = real_runner
             server.shutdown()
+
+
+def test_server_reports_its_version_and_whether_it_is_busy():
+    server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        app.jobs.clear()
+        code, answer = request(f"{base}/api/version")
+        assert code == 200 and answer["app"] == "image3d", answer
+        assert answer["version"] == app_version.fingerprint(app.ROOT) and answer["pid"] == os.getpid()
+        assert answer["busy"] is False
+        app.jobs["f" * 32] = {"status": "running", "message": ""}
+        assert request(f"{base}/api/version")[1]["busy"] is True
+    finally:
+        app.jobs.clear()
+        server.shutdown()
 
 
 def test_ai_texture_is_an_extra_that_keeps_the_default_mesh():

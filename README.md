@@ -20,7 +20,7 @@ Copie a pasta do aplicativo (sem `.venv*`, `models/` e `jobs/`) ou clone o repos
 powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 ```
 
-O script baixa os motores, cria os dois ambientes Python com as versões listadas em `requirements-app.txt` e `requirements-mv.txt` e baixa vários GB. O `ImagemTo3D.exe` oferece rodar esse instalador quando o ambiente não existe. Os ambientes Python não podem ser copiados de um computador para outro.
+O script baixa os motores, cria os dois ambientes Python com as versões listadas em `requirements-app.txt` e `requirements-mv.txt` e baixa vários GB. O `ImagemTo3D.exe` oferece rodar esse instalador quando o ambiente não existe. Se o app já estiver aberto com arquivos antigos, o `.exe` o reinicia; durante uma geração ele espera e avisa. Os ambientes Python não podem ser copiados de um computador para outro.
 
 Os pesos do modelo `stabilityai/TripoSR` já foram baixados neste computador. Os pesos multivista (~5 GB) são baixados na primeira geração e guardados em `models/`. O aplicativo não envia suas imagens para o Tripo Studio. Imagens e modelos gerados ficam em `jobs/`.
 
@@ -40,7 +40,7 @@ O modo multivista usa o modelo oficial Hunyuan3D-2mv para gerar a forma. O aplic
 
 - **Textura por IA (experimental):** o botão "Gerar textura por IA" usa o Hunyuan3D-Paint em modelos do turnaround. Testado numa RTX 3060 Ti de 8 GB: cerca de 3 minutos e pico de 4,6 GB, com a malha reduzida para 60 mil faces. Na primeira vez baixa cerca de 9,5 GB para `models/tencent/Hunyuan3D-2`. Sai como um GLB separado; a textura padrão não muda. No personagem testado as emendas ficaram mais limpas, mas a IA perdeu detalhes e trocou o rosto mecânico por um humano. O rasterizador em `paint_compat/` substitui o módulo C++ do motor, então não é preciso compilar nada.
 
-As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_lod`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
+As condições de uso de cada modelo estão em [LICENCAS.md](LICENCAS.md). Testes: `.venv-mv\Scripts\python.exe -m tests.test_texture`, `-m tests.test_app`, `-m tests.test_lod`, `-m tests.test_launcher`, `-m tests.test_retexture`, `-m tests.test_paint` e `-m tests.test_rasterizer`.
 
 O envio de uma folha única aceita PNG, JPG ou WebP com até 80 MB e 48 megapixels. A imagem original é preservada como `complete-original.*` e uma prévia menor aparece em **Completo**. O programa divide a folha em quadros iguais: três, quatro, cinco, seis, oito ou dez lado a lado; grades 2×2, 3×2, 4×2 ou 5×2; ou quatro empilhados. Confira as prévias e escolha o nome de cada vista; para quadros de largura ou altura diferente, envie as vistas separadamente. Os campos de partes do corpo também podem acompanhar o envio da folha.
 
